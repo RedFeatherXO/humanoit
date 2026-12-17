@@ -127,7 +127,12 @@ export function qualityPipeline(renderer){
     const profile=currentQuality(look?.quality)
     const canvas=renderer.domElement
     const desired=camera.userData.dragging?.35:pressure===4?.4:pressure===3?.5:pressure===2?.65:pressure===1?.8:.9
-    const scale=stats.scale=Math.max(desired,Math.min(1,1/renderer.getPixelRatio()))
+    // The 1/pixelRatio floor keeps mild reductions at CSS resolution, but
+    // it must not cancel severe ones: at pixelRatio 1 it pinned scale to
+    // 1, so pressure 3/4 and dragging never reduced the frame at all and
+    // every panel click paid a full-resolution render on slow devices.
+    const floor=pressure>=3||camera.userData.dragging?0:Math.min(1,1/renderer.getPixelRatio())
+    const scale=stats.scale=Math.max(desired,floor)
     camera.userData.previewScale=scale
     if(scale<1&&evict){clearTimeout(evict);evict=0}
     if(scale===1&&!evict&&(fast[0].width>1||display.width>1))evict=setTimeout(trim,12000)
