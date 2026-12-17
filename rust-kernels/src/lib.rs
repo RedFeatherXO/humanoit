@@ -16,3 +16,77 @@ pub extern "C" fn alloc(n:usize)->*mut f32{
     let mut v=Vec::<f32>::with_capacity(n);
     let p=v.as_mut_ptr(); std::mem::forget(v); p
 }
+
+fn smooth(a:f32,b:f32,x:f32)->f32{let t=((x-a)/(b-a)).clamp(0.0,1.0);t*t*(3.0-2.0*t)}
+fn bell(x:f32,c:f32,r:f32)->f32{smooth(r,0.0,(x-c).abs())}
+const AXIS_X:[f32;32]=[18.,18.,18.,17.9,17.7,17.5,17.3,17.1,16.7,16.4,16.2,16.,15.8,15.5,14.9,14.1,13.2,12.6,12.2,11.9,11.7,11.5,11.2,11.,10.8,10.6,10.3,10.4,10.5,10.5,10.4,10.1];
+const AXIS_Z:[f32;32]=[-5.2,-5.2,-5.2,-6.1,-6.5,-6.8,-6.8,-6.8,-6.9,-6.9,-6.9,-6.9,-6.7,-6.5,-6.1,-5.1,-4.,-3.2,-2.4,-1.7,-1.1,-0.8,-0.1,0.3,0.8,1.3,1.6,1.3,0.7,0.4,0.4,0.6];
+const LONG_CALF:[f32;32]=[0.,0.,4.8,8.4,9.2,0.1,-6.2,-7.6,-6.2,-4.1,-1.4,1.,2.5,4.5,6.5,5.1,-1.1,-7.2,-6.1,-2.6,0.9,3.1,4.4,2.5,0.1,0.,0.,0.,0.,0.,0.,0.];
+fn cubic(ring:&[f32;32],y:f32)->f32{
+    let s=((y-2.0)/3.0).clamp(1.0,ring.len() as f32-2.001);
+    let k=s.floor() as usize; let t=s-k as f32;
+    let (a,b,c,d)=(ring[k-1],ring[k],ring[k+1],ring[k+2]);
+    b+0.5*t*(c-a+t*(2.0*a-5.0*b+4.0*c-d+t*(3.0*(b-c)+d-a)))
+}
+// params: muscle,frame,thighLength,legLength,waist,chest,hips,depth,bust,seat,
+// shoulders,thighs,knees,calves,ankles,footWidth,arch,upperArms,forearms,wrists,neckWidth
+#[no_mangle]
+pub extern "C" fn sculpt(v:*mut f32,base:*const f32,arms:*const f32,legs:*const f32,neck:*const f32,p:*const f32,n:usize){
+    unsafe{
+        let u=|i:usize|*p.add(i);
+        let (m,f)=(u(0),u(1));
+        let calf_fit=smooth(0.05,0.68,-u(2))*smooth(0.05,0.79,u(3));
+        for j in 0..n{
+            let i=j*3;
+            let (bx,by,bz)=(*base.add(i),*base.add(i+1),*base.add(i+2));
+            let x=bx.abs(); let y=by; let z=bz;
+            let sign=if bx<0.0{-1.0}else{1.0};
+            let (xx,yy,zz)=(*v.add(i)*sign,*v.add(i+1),*v.add(i+2));
+            let arm=*arms.add(j); let leg=*legs.add(j); let torso=1.0-arm;
+            let (mut dx,mut dy,mut dz)=(0.0f32,0.0f32,0.0f32);
+            if y>68.0&&y<149.0&&torso>0.001{
+                let waist=bell(y,112.,18.5); let rib=bell(y,129.,17.); let pelvis=bell(y,90.,20.);
+                let bust=bell(y,128.7,10.4)*bell(x,8.2,9.4)*smooth(6.4,12.2,z);
+                let hip=pelvis*smooth(5.,16.5,x);
+                let back=bell(y,91.,16.)*smooth(-2.,-10.,z);
+                let cross=smooth(74.,94.,y)*smooth(149.,135.,y);
+                let chest=0.166*u(5)+0.067*m;
+                let underarm=bell(x,19.6,7.8)*bell(y,130.4,9.2)*bell(z,-2.2,13.4);
+                let inset=0.48*smooth(-0.17,-0.73,u(10))*underarm*chest.max(0.0);
+                dx+=torso*(xx*(u(4)*0.235*waist+(chest-inset)*rib)+hip*2.89*u(6));
+                dz+=torso*((zz-1.5)*(0.18*u(4)*waist+0.102*u(5)*rib+0.187*u(7)*cross)
+                    +4.28*bust*(u(8)-0.22*f)-3.65*back*u(9)+0.84*m*rib*smooth(6.,12.,z));
+                dy+=torso*bust*(0.48*u(8)+0.44*m);
+            }
+            if y<94.0&&leg>0.001{
+                let thigh=bell(y,69.,23.); let knee=bell(y,49.,12.);
+                let calf=bell(y,32.8,17.7); let ankle=bell(y,11.,13.);
+                let cx=cubic(&AXIS_X,y); let cz=cubic(&AXIS_Z,y);
+                let w=(0.24*u(11)+0.111*m)*thigh+0.158*u(12)*knee
+                    +(0.264*u(13)+0.119*m)*calf+0.161*u(14)*ankle*smooth(3.,8.,y);
+                dx+=leg*(xx-cx)*(w+0.01*calf_fit*cubic(&LONG_CALF,y));
+                dz+=leg*(zz-cz)*w;
+                if y<14.0{
+                    let fx=18.8+0.069*(z+5.0);
+                    dx+=leg*(xx-fx)*(0.166*u(15)-0.031*u(16))*smooth(12.,4.,y);
+                    dy+=leg*1.18*u(16)*bell(z,1.,7.75)*smooth(22.,15.,x)*smooth(8.,1.,y);
+                }
+            }
+            if arm>0.001&&x>10.0{
+                let upper=(xx-17.6)*0.67-(yy-141.94)*0.741+(zz+3.22)*0.054;
+                let lower=(xx-34.8)*0.712-(yy-122.92)*0.43+(zz+1.85)*0.558;
+                let biceps=arm*(bell(upper,13.9,15.2)*(0.261*u(17)+0.17*m)
+                    +(0.077*m+0.039*u(10))*bell(x,20.,9.));
+                let forearm=arm*(bell(lower,10.,14.)*(0.209*u(18)+0.119*m)+0.156*u(19)*bell(x,53.,6.));
+                dx+=biceps*(xx-17.6-0.67*upper)+forearm*(xx-34.8-0.712*lower);
+                dy+=biceps*(yy-141.94+0.741*upper)+forearm*(yy-122.92+0.43*lower);
+                dz+=biceps*(zz+3.22-0.054*upper)+forearm*(zz+1.85-0.558*lower);
+            }
+            if y>138.0&&x<12.0{
+                let nk=*neck.add(j)*(0.186*u(20)+0.051*m);
+                dx+=xx*nk; dz+=(zz-0.68)*nk;
+            }
+            *v.add(i)=sign*(xx+dx); *v.add(i+1)=yy+dy; *v.add(i+2)=zz+dz;
+        }
+    }
+}

@@ -1,4 +1,5 @@
 import { smooth } from './regions.js'
+import { sculptWasm } from './sculpt-wasm.js'
 
 const bell = (x, c, r) => smooth(r, 0, Math.abs(x - c))
 
@@ -32,6 +33,7 @@ function cubic(ring, y) {
 // Local shape edits follow the anatomical axes of limbs. Applied in bind space
 // after identity reconstruction and before MHR correctives and skinning.
 export function sculpt(v, base, regions, u) {
+  if (sculptWasm(v, base, regions, u)) return
   const { muscle: M, frame: F } = u
   const calfFit = smooth(0.05, 0.68, -u.thighLength) * smooth(0.05, 0.79, u.legLength)
   for (let i = 0, j = 0; i < v.length; i += 3, j++) {
