@@ -1,6 +1,6 @@
 // Each instance is a two-triangle strip. The address uses 19 knot bits
 // and 10 phase/length bits. Bit 30 selects a view-independent 3D bend.
-export const portraitBudget=149000,movingBudget=249000
+export const portraitBudget=149000,movingBudget=180000
 export const spatialBend=1<<30,groups=256
 export const pixelsPerMetre=1750
 export const firstFiber=group=>(group*97)%groups

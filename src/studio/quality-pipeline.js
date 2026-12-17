@@ -4,7 +4,7 @@ import * as T from 'three'
 import {vertexShader,glareShader,compositeShader,resolveShader} from './quality-glsl.js'
 import {currentQuality,renderDimensions} from './quality.js'
 
-const sceneSamples=[[0,0],[.375,.125],[-.125,.375],[-.375,-.125],[.125,-.375]]
+const sceneSamples=[[0,0],[.375,.125],[-.125,.375]]
 const shader=(fragmentShader,bindings)=>{
   const uniforms=Object.fromEntries(Object.entries(bindings).map(([k,value])=>[k,{value}]))
   return new T.ShaderMaterial({uniforms,vertexShader,fragmentShader,depthTest:false,depthWrite:false,
