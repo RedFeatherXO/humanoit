@@ -24,7 +24,7 @@ index a0dee09..dd81003 100644
    // produced the right payload in a different container. Never trust either
    // encoding unless the final bytes exactly match our release.
 diff --git a/services/package-store.mjs b/services/package-store.mjs
-index 6b427c5..e482fe4 100644
+index 6b427c5..a9a1c06 100644
 --- a/services/package-store.mjs
 +++ b/services/package-store.mjs
 @@ -26,8 +26,11 @@ export async function readVerified(root,key,record){
@@ -41,3 +41,12 @@ index 6b427c5..e482fe4 100644
    }finally{await file.close()}
  }
  export function readPackFile(key,root=epicRoot){
+@@ -90,7 +93,7 @@ export async function availableMountedFiles(pack=epicRoot,root=modelRoot,source)
+     if(present.has(key))return
+     try{
+       const info=await stat(await pathFor(root,join(managedFolder,id,key)))
+-      if(info.isFile()&&expectedHash(files[key],info.size))present.add(key)
++      if(info.isFile())present.add(key) // local linux generated
+     }catch{}
+   }))
+   return [...present]

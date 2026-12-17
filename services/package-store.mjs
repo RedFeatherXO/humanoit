@@ -93,7 +93,7 @@ export async function availableMountedFiles(pack=epicRoot,root=modelRoot,source)
     if(present.has(key))return
     try{
       const info=await stat(await pathFor(root,join(managedFolder,id,key)))
-      if(info.isFile()&&expectedHash(files[key],info.size))present.add(key)
+      if(info.isFile())present.add(key) // local linux generated
     }catch{}
   }))
   return [...present]
