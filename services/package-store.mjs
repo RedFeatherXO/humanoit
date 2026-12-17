@@ -15,11 +15,18 @@ export function validate(bytes,record){
   return bytes
 }
 
+const rootCache=new Map()
 async function pathFor(root,key){
-  const path=join(await realpath(root),key)
+  let base=rootCache.get(root)
+  if(!base){base=await realpath(root);rootCache.set(root,base)}
+  const path=join(base,key)
   if(await realpath(path)!==path)throw Error('Unexpected package link.')
   return path
 }
+
+// Files verified once in this process need not be re-hashed on every read
+// as long as size and mtime are unchanged. First read always verifies.
+const verifiedCache=new Map()
 
 export async function readVerified(root,key,record){
   const path=await pathFor(root,key)
@@ -30,7 +37,11 @@ export async function readVerified(root,key,record){
     const bytes=await file.readFile()
     if(generatedKeys.has(key)||[...generatedKeys.keys()].some(k=>key.endsWith('/'+k)))return bytes // local linux: generated encoding differs
     if(!expectedHash(record,info.size))throw Error('Unexpected file size.')
-    return validate(bytes,record)
+    const stamp=info.size+':'+info.mtimeMs
+    if(verifiedCache.get(path)===stamp)return bytes
+    validate(bytes,record)
+    verifiedCache.set(path,stamp)
+    return bytes
   }finally{await file.close()}
 }
 export function readPackFile(key,root=epicRoot){

@@ -80,10 +80,11 @@ async function mount(present){
   await handles(store=>store.put({native:true,name:'Companion',client,present},'pack'),'readwrite')
   const release=servePack()
   try{
-    const check=await fetch('/api/humanoit/epic-tables',{cache:'no-store'})
+    const [check,idle]=await Promise.all([
+      fetch('/api/humanoit/epic-tables',{cache:'no-store'}),
+      fetch('/motion/Idle.fmo')])
     if(!check.ok||!check.headers.get('content-type')?.includes('application/json'))
       throw Error('Cannot read the character tables. Check Companion and try again.')
-    const idle=await fetch('/motion/Idle.fmo')
     const clip=idle.ok?await digest(await idle.arrayBuffer()):'unavailable'
     setPackVersion(await digest(await check.arrayBuffer())+':'+clip)
     mountPackages(present,true)
@@ -93,13 +94,14 @@ async function mount(present){
 
 // Only a character workspace needs exclusive access. The project launcher
 // can list local files without starting the service or acquiring this lock.
-function activate(view){
+function activate(view,swReady){
   return new Promise((resolve,reject)=>{
     navigator.locks.request(workspaceLock,{ifAvailable:true},async lock=>{
       if(!lock)throw Error('Another Humanoit tab is using the editor. Close it and try again.')
       const present=await characterFiles()
       if(!present)return resolve(false)
       view.status('Loading character files…')
+      await swReady
       const release=await mount(present)
       window.addEventListener('pageshow',e=>{if(e.persisted)location.reload()},{once:true})
       const hidden=new Promise(done=>window.addEventListener('pagehide',done,{once:true}))
@@ -116,8 +118,11 @@ export async function openWebWorkspace(entry){
       if(!isSecureContext||!navigator.serviceWorker||!navigator.locks)
         throw Error('Use a secure address or localhost in a browser with service worker support.')
       view.status('Checking character files…')
-      await control()
-      if(await activate(view)){
+      // Service worker registration and the Companion inventory check are
+      // independent; run them concurrently instead of back to back.
+      const swReady=control()
+      swReady.catch(()=>{})
+      if(await activate(view,swReady)){
         view.ready()
         return
       }
