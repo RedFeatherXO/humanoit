@@ -18,7 +18,10 @@ export function pressureController(){
       }else if(pressure!==3)severe=0
       if(late||ms>8.1){
         under=0
-        if(++over>=4){if(pressure<3)pressure++;over=0}
+        // A single very slow frame (panel click after idle) is enough
+        // evidence; sparse clicks would otherwise never raise pressure.
+        if(ms>50&&pressure<3){pressure=Math.min(3,pressure+2);over=0}
+        else if(++over>=4){if(pressure<3)pressure++;over=0}
       }else if(ms<5.8){
         over=Math.max(0,over-1)
         if(++under>=60){pressure=Math.max(0,pressure-1);under=0}
@@ -51,20 +54,25 @@ export function frameBudget(renderer,stats){
       if(gpu!=null)stats.gpuMs=gpu
     }
     const active=elapsed<85
+    // Sample even after idle gaps: sparse panel clicks are exactly the
+    // frames that must teach the controller, otherwise pressure stays 0.
+    pressure=controller.sample(stats.cpuMs,gpu,late)
     if(active){
-      pressure=controller.sample(stats.cpuMs,gpu,late)
-      if(ext&&++tick%3===0&&pending.length<4&&!gl.getQuery(ext.TIME_ELAPSED_EXT,gl.CURRENT_QUERY)){
+      if(ext&&pending.length<4&&!gl.getQuery(ext.TIME_ELAPSED_EXT,gl.CURRENT_QUERY)){
         current=pool.pop()||gl.createQuery()
         if(current)gl.beginQuery(ext.TIME_ELAPSED_EXT,current)
       }
     }
-    return active||dragging?pressure:0
+    // Keep the learned pressure across idle gaps: resetting to full
+    // quality after every pause made the first click after idle pay a
+    // full-quality frame plus temporal refinements.
+    return pressure
   }
   function end(start){
     if(current){
       gl.endQuery(ext.TIME_ELAPSED_EXT)
       pending.push(current);current=null
-    }else if(!ext&&++tick%3===0)fence=gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE,0)
+    }else if(!ext)fence=gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE,0)
     stats.cpuMs=performance.now()-start
   }
   function dispose(){

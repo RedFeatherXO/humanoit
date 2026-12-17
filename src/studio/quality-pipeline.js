@@ -112,7 +112,7 @@ export function qualityPipeline(renderer){
   function renderScene(scene,camera,orbit,look,still,pressure,output){
     const profile=currentQuality(look?.quality)
     const canvas=renderer.domElement
-    const desired=pressure===4?.625:pressure===3?.72:pressure===2?.86:1
+    const desired=pressure===4?.45:pressure===3?.55:pressure===2?.75:pressure===1?.9:1
     const scale=stats.scale=Math.max(desired,Math.min(1,1.25/renderer.getPixelRatio()))
     camera.userData.previewScale=scale
     if(scale<1&&evict){clearTimeout(evict);evict=0}
@@ -138,7 +138,10 @@ export function qualityPipeline(renderer){
     resolve.uniforms.incoming.value=frame.texture
     const {flags:f,post:p,optics:o}=profile
     const [w,h]=renderDimensions(canvas.width*scale,canvas.height*scale,profile,renderer.capabilities.maxTextureSize,still)
-    const canAccumulate=f.bTemporalAA&&!camera.userData.dragging&&!pressure&&!still&&w*h<=6000000
+    // Temporal accumulation re-renders the whole scene per sample; only
+    // start it when frames are actually cheap, not right after a slow
+    // interactive frame.
+    const canAccumulate=f.bTemporalAA&&!camera.userData.dragging&&!pressure&&!still&&w*h<=6000000&&stats.cpuMs<40&&(stats.gpuMs==null||stats.gpuMs<25)
     if(frame.width!==w||frame.height!==h)valid=false
     frame.setSize(w,h)
     // Three replaces an attached DepthTexture on a render target resize.
