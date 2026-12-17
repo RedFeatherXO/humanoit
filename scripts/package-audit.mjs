@@ -83,6 +83,12 @@ const guideImages=new Map([
 ])
 // The locked meshoptimizer JavaScript embeds WASM in chunks. Match those
 // exact fragments instead of exempting every bundle that contains one.
+// Our own Rust/WASM kernels (rust-kernels/src/lib.rs) are embedded as base64
+// in this one file. Pin its exact bytes like the guide images above; a
+// rebuild needs a fresh review and a new pin, not a blanket exemption.
+const embeddedKernels=new Map([
+  ['src/body/kernels-wasm.js','4a82bf0a2df0eaf2d2fab2835ad0da5df7306fa161d1c8260d6c46bfa4758b0d']
+])
 const fragments=text=>text.match(/[A-Za-z0-9+/_-]{96,}/g)??[]
 const meshopt=new Set(['clusterizer','decoder','encoder','simplifier'].flatMap(part=>
   fragments(readFileSync(new URL('../node_modules/meshoptimizer/meshopt_'+part+'.js',import.meta.url),'utf8'))
@@ -92,6 +98,7 @@ function inspect(name,bytes,asset){
   if(hashes.has(hash)||dependencies.get(bytes.length)?.has(sha(bytes,'sha1')))
     unsafe.add('Private package content · '+name)
   if(guideImages.get(name)===hash)return hash
+  if(embeddedKernels.get(name)===hash)return hash
   if(asset&&publicFiles.has(asset)){
     const expected=sourceHashes.get('public/'+asset)??resources.get(asset)
     if(expected&&expected!==hash)unsafe.add('Changed public asset · '+name)
@@ -118,7 +125,8 @@ function inspect(name,bytes,asset){
 const git=(...args)=>execFileSync('git',args,{encoding:'utf8',maxBuffer:64*1024*1024}).split('\0').filter(Boolean)
 function walk(dir){
   return readdirSync(dir,{withFileTypes:true}).flatMap(entry=>{
-    if(dir==='.'&&['.git','dist','node_modules','output'].includes(entry.name))return []
+    if(dir==='.'&&['.git','dist','node_modules','output','.pw-perf'].includes(entry.name))return []
+    if(dir==='rust-kernels'&&entry.name==='target')return []
     const path=dir==='.'?entry.name:dir+'/'+entry.name
     return entry.isDirectory()?walk(path):[path]
   })

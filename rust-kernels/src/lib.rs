@@ -90,3 +90,42 @@ pub extern "C" fn sculpt(v:*mut f32,base:*const f32,arms:*const f32,legs:*const 
         }
     }
 }
+
+#[no_mangle]
+pub extern "C" fn skin(input:*const f32,weights:*const f32,joints:*const u32,m:*const f32,out:*mut f32,n:usize){
+    unsafe{
+        for v in 0..n{
+            let (x,y,z)=(*input.add(v*3),*input.add(v*3+1),*input.add(v*3+2));
+            let (mut xx,mut yy,mut zz)=(0.0f32,0.0f32,0.0f32);
+            for i in v*8..v*8+8{
+                let w=*weights.add(i);
+                if w<=1e-5{break}
+                let mm=(*joints.add(i) as usize)*12;
+                xx+=w*(*m.add(mm)*x+*m.add(mm+1)*y+*m.add(mm+2)*z+*m.add(mm+3));
+                yy+=w*(*m.add(mm+4)*x+*m.add(mm+5)*y+*m.add(mm+6)*z+*m.add(mm+7));
+                zz+=w*(*m.add(mm+8)*x+*m.add(mm+9)*y+*m.add(mm+10)*z+*m.add(mm+11));
+            }
+            *out.add(v*3)=xx;*out.add(v*3+1)=yy;*out.add(v*3+2)=zz;
+        }
+    }
+}
+#[no_mangle]
+pub extern "C" fn packed_apply(coeff:*const f32,scales:*const f32,offsets:*const u32,ranges:*const u32,start:*const u32,values:*const f32,out:*mut f32,rows:usize,from:usize){
+    unsafe{
+        for row in 0..rows{
+            let c=*coeff.add(row);
+            if c==0.0{continue}
+            let j=row+from;
+            let weight=c**scales.add(j);
+            let mut at=*start.add(j) as usize;
+            let mut i=*offsets.add(j) as usize;
+            let end_off=*offsets.add(j+1) as usize;
+            while i<end_off{
+                let end=*ranges.add(i+1) as usize;
+                let mut q=*ranges.add(i) as usize;
+                while q<end{*out.add(q)+=*values.add(at)*weight;at+=1;q+=1}
+                i+=2;
+            }
+        }
+    }
+}

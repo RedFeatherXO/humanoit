@@ -1,3 +1,4 @@
+import {kernels, f32, u32} from './kernels.js'
 // JS evaluation of the Momentum Human Rig v1.2.2 (Meta Platforms, Apache-2.0).
 // This port uses sparse rows, reduced-precision direction vectors, and an affine
 // skinning palette. The raw solver operates in centimetres to match MHR units.
@@ -177,6 +178,7 @@ export function createRig(data) {
   const applyShapes = packed(data, 'shapes'),
     applyPose = packed(data, 'pose')
   const corrected = new Float32Array(base.length)
+  let skinBuf = null
   const rest = states(),
     posed = states()
   const identityMesh = new Float32Array(base.length),
@@ -213,6 +215,22 @@ export function createRig(data) {
       input = corrected
     }
     palette(state, override || inverse, M)
+    const api = kernels()
+    if (api && weights.length === input.length / 3 * 8) {
+      try {
+        const n = input.length / 3
+        if (!skinBuf || skinBuf.n !== n) {
+          skinBuf = {n, ip: api.alloc(n*3), wp: api.alloc(n*8), jp: api.alloc(n*8), mp: api.alloc(M.length), op: api.alloc(n*3)}
+          f32(skinBuf.wp, n*8).set(weights)
+          u32(skinBuf.jp, n*8).set(jointIds)
+        }
+        f32(skinBuf.ip, n*3).set(input)
+        f32(skinBuf.mp, M.length).set(M)
+        api.skin(skinBuf.ip, skinBuf.wp, skinBuf.jp, skinBuf.mp, skinBuf.op, n)
+        out.set(f32(skinBuf.op, n*3))
+        return
+      } catch {}
+    }
     // Keep all up to eight original influences. Four-weight versions are
     // exported separately for renderers which implement only JOINTS_0.
     for (let v = 0, h = 0; v < input.length; v += 3, h += 8) {

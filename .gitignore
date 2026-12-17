@@ -1,6 +1,8 @@
 # Local builds, caches and test output
 /tmp/
 node_modules/
+.pw-perf/
+/rust-kernels/target/
 dist/
 output/
 coverage/
