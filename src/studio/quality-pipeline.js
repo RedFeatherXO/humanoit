@@ -111,7 +111,11 @@ export function qualityPipeline(renderer){
       // Progressive refinement like Blender's viewport: step the render
       // resolution back up in stages instead of one full-quality frame.
       let level=pressure
-      const step=()=>{level--;request=requestAnimationFrame(()=>{if(level<=0)renderer.shadowMap.needsUpdate=true;paint(Math.max(0,level));if(level>0)delayed=setTimeout(step,120)})}
+      const step=()=>{
+        // Expensive frames: skip intermediate steps, one final paint.
+        if(stats.cpuMs>100)level=0;else level--
+        request=requestAnimationFrame(()=>{if(level<=0)renderer.shadowMap.needsUpdate=true;paint(Math.max(0,level));if(level>0)delayed=setTimeout(step,120)})
+      }
       delayed=setTimeout(step,145)
     }
   }
