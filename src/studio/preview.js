@@ -6,7 +6,7 @@ import {smooth,extent} from '../math/mesh.js'
 export function preview(host,body) {
   const scene=new T.Scene(),camera=new T.PerspectiveCamera(26,1,.02,50)
   const renderer=new T.WebGLRenderer({antialias:true,alpha:true,preserveDrawingBuffer:true})
-  renderer.setPixelRatio(Math.min(devicePixelRatio,2))
+  renderer.setPixelRatio(Math.min(devicePixelRatio,1.5))
   renderer.shadowMap.enabled=true
   renderer.shadowMap.type=T.PCFSoftShadowMap
   host.appendChild(renderer.domElement)
@@ -34,7 +34,7 @@ export function preview(host,body) {
     l.position.set(x,y,z);l.target.position.y=.94;scene.add(l,l.target);return l
   }
   const key=light(-2.6,4,3,2.15,0xfff2e5)
-  key.castShadow=true;key.shadow.mapSize.set(2048,2048)
+  key.castShadow=true;key.shadow.mapSize.set(1024,1024)
   Object.assign(key.shadow.camera,{left:-1.55,right:1.55,bottom:-1.55,top:1.55,near:.1,far:10})
   key.shadow.normalBias=.003;key.shadow.bias=-.00011
   light(1,2,-2,2.8,0xf4f5ff);light(3,1,1,.45,0xe1eaff)
