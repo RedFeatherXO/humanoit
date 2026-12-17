@@ -64,6 +64,8 @@ def binary(data, level):
 
 def encoded(image, fmt, **options):
     result = BytesIO()
+    if fmt == "PNG":
+        pass #
     image.save(result, format=fmt, **options)
     return result.getvalue()
 
