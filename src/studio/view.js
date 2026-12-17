@@ -39,9 +39,28 @@ export function cameraTools(stage,host){
     const dp=Math.PI/2-elevation-p0
     goal.copy(target);from.copy(orbit.target)
     const begin=performance.now(),id=++token
+    let deferred=false
     function tick(t){
       if(token!==id)return
-      const u=animated&&!matchMedia('(prefers-reduced-motion: reduce)').matches?clamp((t-begin)/345,0,1):1
+      let u=animated&&!matchMedia('(prefers-reduced-motion: reduce)').matches?clamp((t-begin)/345,0,1):1
+      // At u=0 the camera is still exactly where the last frame left it,
+      // so rendering now redraws an identical image. On a slow device
+      // that duplicate is a second full scene render per panel click,
+      // paid before the camera has moved at all. The next tick renders
+      // the first moved (or, if frames are slower than the animation,
+      // the final) framing.
+      if(u===0){raf=requestAnimationFrame(tick);return}
+      // Under sustained render pressure the submission of a frame can
+      // return long before the GPU finishes it, so rAF alone does not
+      // pace the animation: intermediate ticks would queue a full
+      // scene render every 16 ms and the backlog would block the next
+      // edit for seconds. Jump to the final framing in a single
+      // render, deferred one frame so the panel that triggered the
+      // move paints first.
+      if(u<1&&stage.quality?.stats?.pressure>=3){
+        if(!deferred){deferred=true;raf=requestAnimationFrame(tick);return}
+        u=1
+      }
       const r=u*u*(3-2*u)
       orbit.target.lerpVectors(from,goal,r)
       dir.setFromSphericalCoords(d0*Math.pow(distance/d0,r),p0+dp*r,s0+da*r)
