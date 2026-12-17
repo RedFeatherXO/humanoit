@@ -20,9 +20,15 @@ export function pressureController(){
       }else if(pressure!==3)severe=0
       if(late||ms>8.1){
         under=0
+        // A frame that blocks for a quarter second or more (software
+        // rasterizer, very slow GPU) must reach the final reduction at
+        // once. Timer queries may never report on such devices, and
+        // waiting for sustained GPU evidence leaves every panel click
+        // paying near-full price. Fast frames still earn quality back.
+        if(ms>250){pressure=4;over=0;severe=0}
         // A single very slow frame (panel click after idle) is enough
         // evidence; sparse clicks would otherwise never raise pressure.
-        if(ms>50&&pressure<3){pressure=Math.min(3,pressure+2);over=0}
+        else if(ms>50&&pressure<3){pressure=Math.min(3,pressure+2);over=0}
         else if(++over>=4){if(pressure<3)pressure++;over=0}
       }else if(ms<5.8){
         over=Math.max(0,over-1)

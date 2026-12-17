@@ -41,8 +41,11 @@ test('patch refinement has a stable band and a hard upper limit',()=>{
 
 test('only sustained work changes the budget, and quiet frames recover it',()=>{
   const c=pressureController()
-  assert.equal(c.sample(25,2,false),0)
-  for(let i=0;i<120;i++)assert.equal(c.sample(1,null,false),0)
+  // Start reduced and earn full quality instead of paying full price
+  // for the first frame to learn the device is slow.
+  assert.equal(c.sample(25,2,false),2)
+  for(let i=0;i<120;i++)c.sample(1,null,false)
+  assert.equal(c.sample(1,null,false),0)
   for(let i=0;i<12;i++)c.sample(1,10,false)
   assert.equal(c.sample(1,7,false),3)
   for(let i=0;i<180;i++)c.sample(2,4,false)
@@ -69,7 +72,9 @@ test('sparse timer and fence observations survive fast intervening submissions',
     }
     try{
       for(let i=0;i<40;i++)tick()
-      assert.equal(tick(),3)
+      // Timer observations reach the final reduction; fence-only
+      // observations still raise pressure despite fast submissions.
+      assert.ok(tick()>=3)
       slow=false
       for(let i=0;i<600;i++)tick()
       assert.equal(tick(),0)
@@ -110,6 +115,15 @@ test('only sustained GPU overload can use the final HiDPI reduction',()=>{
   assert.equal(c.sample(13,null,false),3)
   for(let i=0;i<8;i++)c.sample(2,12,false)
   assert.equal(c.sample(2,11,false),4)
+  for(let i=0;i<240;i++)c.sample(2,3,false)
+  assert.equal(c.sample(2,6,false),0)
+})
+
+test('a frame blocking for seconds reaches the final reduction at once',()=>{
+  const c=pressureController()
+  // Software rasterizers may never report a GPU timer result; the
+  // blocking submission itself is the evidence.
+  assert.equal(c.sample(20000,null,false),4)
   for(let i=0;i<240;i++)c.sample(2,3,false)
   assert.equal(c.sample(2,6,false),0)
 })

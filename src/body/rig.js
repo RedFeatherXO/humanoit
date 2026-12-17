@@ -154,7 +154,30 @@ function packed(data, key) {
     for (let i = offsets[j]; i < offsets[j + 1]; i += 2) p += ranges[i + 1] - ranges[i]
   }
   if (p !== values.length) throw new Error('Unexpected packed vector length')
+  let buf = null
   return function apply(coefficients, out, from = 0) {
+    const api = kernels()
+    if (api) {
+      try {
+        if (!buf) {
+          buf = {sp: api.alloc(scales.length), op: api.alloc(offsets.length),
+            rp: api.alloc(ranges.length), tp: api.alloc(start.length),
+            vp: api.alloc(values.length), cp: api.alloc(1024), outp: api.alloc(out.length), outLen: out.length}
+          f32(buf.sp, scales.length).set(scales)
+          u32(buf.op, offsets.length).set(offsets)
+          u32(buf.rp, ranges.length).set(ranges)
+          u32(buf.tp, start.length).set(start)
+          f32(buf.vp, values.length).set(values)
+        }
+        if (buf.outLen === out.length && coefficients.length <= 1024) {
+          f32(buf.cp, coefficients.length).set(coefficients)
+          f32(buf.outp, out.length).set(out)
+          api.packed_apply(buf.cp, buf.sp, buf.op, buf.rp, buf.tp, buf.vp, buf.outp, coefficients.length, from)
+          out.set(f32(buf.outp, out.length))
+          return
+        }
+      } catch {}
+    }
     for (let row = 0; row < coefficients.length; row++) {
       const c = coefficients[row]
       if (!c) continue

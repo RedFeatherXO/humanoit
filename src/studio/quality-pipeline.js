@@ -107,13 +107,17 @@ export function qualityPipeline(renderer){
       }
     }
     try{paint(pressure)}finally{if(adaptive)budget.end(start)}
-    if(pressure&&!dragging){
-      // Progressive refinement like Blender's viewport: step the render
-      // resolution back up in stages instead of one full-quality frame.
+    // Progressive refinement like Blender's viewport: step the render
+    // resolution back up in stages instead of one full-quality frame.
+    // Only when the reduced frame was cheap enough that a larger one is
+    // affordable: after an expensive frame, jumping straight to full
+    // quality (the old behaviour above 100 ms) made every panel click
+    // pay for a second, even larger render and blocked the next input.
+    // Stills and exports bypass this path and stay full quality.
+    if(pressure&&!dragging&&stats.cpuMs<=100){
       let level=pressure
       const step=()=>{
-        // Expensive frames: skip intermediate steps, one final paint.
-        if(stats.cpuMs>100)level=0;else level--
+        level--
         request=requestAnimationFrame(()=>{if(level<=0)renderer.shadowMap.needsUpdate=true;paint(Math.max(0,level));if(level>0)delayed=setTimeout(step,120)})
       }
       delayed=setTimeout(step,145)
