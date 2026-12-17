@@ -48,8 +48,9 @@ export function readModel(id,root=modelRoot){
 // happens in readVerified on actual use.
 export async function checkMountedFile(key,pack,root=modelRoot){
   const group=generatedKeys.get(key)
-  const candidates=group?[join(managedFolder,group,key),key]:[key]
-  const roots=group?[root,pack]:[pack]
+  const candidates=group?[join(managedFolder,group,key),key]
+    :[key,key,join('Library',files[key]?.sha256||'')]
+  const roots=group?[root,pack]:[pack,root,root]
   for(const [i,candidate] of candidates.entries()){
     try{
       const info=await stat(await pathFor(roots[i],candidate))
@@ -57,6 +58,16 @@ export async function checkMountedFile(key,pack,root=modelRoot){
     }catch{}
   }
   return false
+}
+
+export async function checkMountedModel(id,pack,root=modelRoot,source){
+  if(!Object.hasOwn(managed,id))return false
+  const {key,path}=managed[id]
+  if(key&&await checkMountedFile(key,pack,root))return true
+  try{
+    const info=await stat(await pathFor(root,path))
+    return info.isFile()
+  }catch{return false}
 }
 
 const supplements=new Map(Object.entries(conversions).map(([id,item])=>[item.key,id]))

@@ -4,7 +4,7 @@ import {readFile,writeFile,rename,mkdir,mkdtemp,rm,lstat,realpath} from 'node:fs
 import {characterPackages,generatedKeys,managedFolder} from './character-catalog.mjs'
 import {privateDirectory,fetchSources,SetupError} from './character-download.mjs'
 import {managed} from './package-catalog.mjs'
-import {readPackFile,readMountedFile,readMountedModel,checkMountedFile} from './package-store.mjs'
+import {readPackFile,readMountedFile,readMountedModel,checkMountedFile,checkMountedModel} from './package-store.mjs'
 
 const bodyKey='Runtime/epic/form-v1.bin'
 export async function inspectCharacter(pack,root,signal,source){
@@ -27,7 +27,7 @@ export async function inspectCharacter(pack,root,signal,source){
     return await checkMountedFile(key,pack,root)?key:null
   })).filter(Boolean)
   const installed=(await mapLimit(Object.keys(managed),8,async id=>{
-    try{await readMountedModel(id,pack,root,source);return id}catch{return null}
+    return await checkMountedModel(id,pack,root,source)?id:null
   })).filter(Boolean)
   return {present,installed}
 }
