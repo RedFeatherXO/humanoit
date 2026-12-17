@@ -323,8 +323,12 @@ export async function createStage(host,body,{panOnDrag=false}={}){
     if(reference)reference.floor.floor.visible=floor.floor.visible
     // A local edit above the ground leaves the contact patch alone.
     // Keep the main shadow live and refresh ground contact on release.
-    if(!look.fixedGround)lastFloor=updateFloorShadow(floor,figure.geometry,m,lastFloor,performance.now(),figure.group)
-    renderer.shadowMap.needsUpdate=true
+    // Under pressure, defer the contact-shadow and shadow-map refreshes
+    // to the idle refinement frame instead of paying them per edit.
+    if(quality.stats.pressure<2){
+      if(!look.fixedGround)lastFloor=updateFloorShadow(floor,figure.geometry,m,lastFloor,performance.now(),figure.group)
+      renderer.shadowMap.needsUpdate=true
+    }
     ready=true
     if(fit)frame()
     else render()

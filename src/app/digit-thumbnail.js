@@ -6,7 +6,7 @@ import {makeLight} from '../studio/rig-light.js'
 import {createToeRefinement} from '../extremities/toe-refinement.js'
 import {contactSurface} from '../studio/contact-surface.js'
 
-const width=224,height=168
+const width=112,height=84
 const cache=new Map()
 const idle=fn=>window.requestIdleCallback?window.requestIdleCallback(fn,{timeout:750}):requestAnimationFrame(fn)
 
@@ -43,7 +43,7 @@ async function makeStudio(body){
   Object.assign(light.key.shadow.camera,{left:-.17,right:.17,bottom:-.17,top:.17})
   light.key.shadow.camera.updateProjectionMatrix()
   light.key.shadow.normalBias=.00032
-  const target=new T.WebGLRenderTarget(width,height,{colorSpace:T.SRGBColorSpace,samples:4})
+  const target=new T.WebGLRenderTarget(width,height,{colorSpace:T.SRGBColorSpace,samples:0})
   const pixels=new Uint8Array(width*height*4)
 
   function capture(renderer,camera){
