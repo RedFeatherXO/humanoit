@@ -24,7 +24,7 @@ export function switchTop(ctx,id){
 }
 
 function card(label,thumb,apply,action='Wear outfit'){
-  const image=attr(h('img'),{src:thumb,alt:''})
+  const image=attr(h('img'),{src:thumb,alt:'',loading:'lazy',decoding:'async'})
   const pick=attr(button('',apply,'','outfit-card',label),{'aria-label':action+' · '+label})
   pick.append(image,span('',label))
   return pick

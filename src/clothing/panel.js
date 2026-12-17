@@ -38,7 +38,7 @@ export function garmentLibrary(ctx){
   },'commit',{panel:true})
   function card(preset){
     const {id,name,type,accessory}=preset
-    const image=type==='accessory'?accessoryThumbnail(accessory.design):attr(h('img'),{src:'./thumbs/garments/'+(preset.slot?id:type)+'.webp',alt:''})
+    const image=type==='accessory'?accessoryThumbnail(accessory.design):attr(h('img'),{src:'./thumbs/garments/'+(preset.slot?id:type)+'.webp',alt:'',loading:'lazy',decoding:'async'})
     const pick=button('',()=>add(s=>accessory?addAccessory(s,preset):addGarmentPreset(s,id)),'','garment-template','Add '+name)
     pick.append(image,span('',name,icon('Plus',14)))
     if(preset.slot){
