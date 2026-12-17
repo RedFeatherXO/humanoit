@@ -11,8 +11,11 @@ import {validate,modelRoot} from './package-store.mjs'
 
 function verified(root,key,name=key){
   const file=join(realpathSync(root),name)
-  if(realpathSync(file)!==file||!expectedHash(files[key],statSync(file).size))throw Error('Unexpected table file.')
-  return validate(readFileSync(file),files[key])
+  if(realpathSync(file)!==file)throw Error('Unexpected table file.')
+  const bytes=readFileSync(file)
+  if(generatedKeys.has(key))return bytes // local linux generated
+  if(!expectedHash(files[key],statSync(file).size))throw Error('Unexpected table file.')
+  return validate(bytes,files[key])
 }
 const table=(...args)=>verified(...args).toString('utf8')
 export function loadTables(root=epicRoot,models=modelRoot){

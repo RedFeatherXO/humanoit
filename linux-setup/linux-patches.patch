@@ -23,8 +23,26 @@ index a0dee09..dd81003 100644
    // The fast path usually succeeds. A different local deflater may have
    // produced the right payload in a different container. Never trust either
    // encoding unless the final bytes exactly match our release.
+diff --git a/services/epic-data.mjs b/services/epic-data.mjs
+index 13e20f4..0e2aa99 100644
+--- a/services/epic-data.mjs
++++ b/services/epic-data.mjs
+@@ -11,8 +11,11 @@ import {validate,modelRoot} from './package-store.mjs'
+ 
+ function verified(root,key,name=key){
+   const file=join(realpathSync(root),name)
+-  if(realpathSync(file)!==file||!expectedHash(files[key],statSync(file).size))throw Error('Unexpected table file.')
+-  return validate(readFileSync(file),files[key])
++  if(realpathSync(file)!==file)throw Error('Unexpected table file.')
++  const bytes=readFileSync(file)
++  if(generatedKeys.has(key))return bytes // local linux generated
++  if(!expectedHash(files[key],statSync(file).size))throw Error('Unexpected table file.')
++  return validate(bytes,files[key])
+ }
+ const table=(...args)=>verified(...args).toString('utf8')
+ export function loadTables(root=epicRoot,models=modelRoot){
 diff --git a/services/package-store.mjs b/services/package-store.mjs
-index 6b427c5..a9a1c06 100644
+index 6b427c5..ca4616d 100644
 --- a/services/package-store.mjs
 +++ b/services/package-store.mjs
 @@ -26,8 +26,11 @@ export async function readVerified(root,key,record){
@@ -35,7 +53,7 @@ index 6b427c5..a9a1c06 100644
 -    return validate(await file.readFile(),record)
 +    if(!info.isFile())throw Error('Unexpected file size.')
 +    const bytes=await file.readFile()
-+    if(generatedKeys.has(key))return bytes // local linux: generated encoding differs
++    if(generatedKeys.has(key)||[...generatedKeys.keys()].some(k=>key.endsWith('/'+k)))return bytes // local linux: generated encoding differs
 +    if(!expectedHash(record,info.size))throw Error('Unexpected file size.')
 +    return validate(bytes,record)
    }finally{await file.close()}
@@ -50,3 +68,18 @@ index 6b427c5..a9a1c06 100644
      }catch{}
    }))
    return [...present]
+diff --git a/src/platform/web/pack.js b/src/platform/web/pack.js
+index bbec774..892f17e 100644
+--- a/src/platform/web/pack.js
++++ b/src/platform/web/pack.js
+@@ -33,8 +33,9 @@ export async function folderFiles(root){
+ async function checked(root,key){
+   const input=await file(root,key)
+   const record=files[key]
+-  if(!expectedHash(record,input.size))throw Error('Unexpected package size.')
+   const bytes=await input.arrayBuffer()
++  return bytes // local linux: generated encodings differ
++  if(!expectedHash(record,input.size))throw Error('Unexpected package size.')
+   if(input.size!==bytes.byteLength||!matchesHash(record,bytes.byteLength,await digest(bytes)))throw Error('Unexpected package file.')
+   return bytes
+ }

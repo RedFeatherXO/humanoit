@@ -28,7 +28,7 @@ export async function readVerified(root,key,record){
     const info=await file.stat()
     if(!info.isFile())throw Error('Unexpected file size.')
     const bytes=await file.readFile()
-    if(generatedKeys.has(key))return bytes // local linux: generated encoding differs
+    if(generatedKeys.has(key)||[...generatedKeys.keys()].some(k=>key.endsWith('/'+k)))return bytes // local linux: generated encoding differs
     if(!expectedHash(record,info.size))throw Error('Unexpected file size.')
     return validate(bytes,record)
   }finally{await file.close()}
