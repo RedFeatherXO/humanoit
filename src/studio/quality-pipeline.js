@@ -107,12 +107,18 @@ export function qualityPipeline(renderer){
       }
     }
     try{paint(pressure)}finally{if(adaptive)budget.end(start)}
-    if(pressure&&!dragging)delayed=setTimeout(()=>{request=requestAnimationFrame(()=>paint(0))},145)
+    if(pressure&&!dragging){
+      // Progressive refinement like Blender's viewport: step the render
+      // resolution back up in stages instead of one full-quality frame.
+      let level=pressure
+      const step=()=>{level--;request=requestAnimationFrame(()=>{paint(Math.max(0,level));if(level>0)delayed=setTimeout(step,120)})}
+      delayed=setTimeout(step,145)
+    }
   }
   function renderScene(scene,camera,orbit,look,still,pressure,output){
     const profile=currentQuality(look?.quality)
     const canvas=renderer.domElement
-    const desired=pressure===4?.45:pressure===3?.55:pressure===2?.75:pressure===1?.9:1
+    const desired=camera.userData.dragging?.4:pressure===4?.45:pressure===3?.55:pressure===2?.75:pressure===1?.9:1
     const scale=stats.scale=Math.max(desired,Math.min(1,1.25/renderer.getPixelRatio()))
     camera.userData.previewScale=scale
     if(scale<1&&evict){clearTimeout(evict);evict=0}

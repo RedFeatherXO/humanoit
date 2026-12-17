@@ -2,7 +2,9 @@
 // Measure submission separately and poll completed GPU queries without
 // blocking. On devices with no timer query, check for outstanding work.
 export function pressureController(){
-  let pressure=0,over=0,under=0,severe=0
+  // Start reduced and earn full quality: progressive refinement from
+  // the first frame instead of paying full price to learn.
+  let pressure=2,over=0,under=0,severe=0
   return {
     sample(cpu,gpu,late){
       // Timer queries and fences are issued every third frame. A fast
@@ -24,7 +26,7 @@ export function pressureController(){
         else if(++over>=4){if(pressure<3)pressure++;over=0}
       }else if(ms<5.8){
         over=Math.max(0,over-1)
-        if(++under>=60){pressure=Math.max(0,pressure-1);under=0}
+        if(++under>=20){pressure=Math.max(0,pressure-1);under=0}
       }else{under=0;over=Math.max(0,over-1)}
       return pressure
     }
