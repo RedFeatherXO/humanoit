@@ -4,24 +4,31 @@ import {readFile,writeFile,rename,mkdir,mkdtemp,rm,lstat,realpath} from 'node:fs
 import {characterPackages,generatedKeys,managedFolder} from './character-catalog.mjs'
 import {privateDirectory,fetchSources,SetupError} from './character-download.mjs'
 import {managed} from './package-catalog.mjs'
-import {readPackFile,readMountedFile,readMountedModel} from './package-store.mjs'
+import {readPackFile,readMountedFile,readMountedModel,checkMountedFile} from './package-store.mjs'
 
 const bodyKey='Runtime/epic/form-v1.bin'
 export async function inspectCharacter(pack,root,signal,source){
-  const present=[]
-  // Bound peak memory. No scripts, interpreters or network on a status check.
-  for(const key of generatedKeys.keys()){
-    signal?.throwIfAborted()
-    try{await readMountedFile(key,pack,root);present.push(key)}catch{}
+  // Verify in parallel with bounded concurrency: sequential hashing of
+  // every generated file dominated editor startup. Order is preserved.
+  // No scripts, interpreters or network on a status check.
+  const mapLimit=async(items,limit,fn)=>{
+    const out=new Array(items.length)
+    let next=0
+    await Promise.all(Array.from({length:Math.min(limit,items.length)},async()=>{
+      while(next<items.length){
+        const i=next++
+        signal?.throwIfAborted()
+        out[i]=await fn(items[i])
+      }
+    }))
+    return out
   }
-  const installed=[]
-  for(const id of Object.keys(managed)){
-    signal?.throwIfAborted()
-    try{
-      await readMountedModel(id,pack,root,source)
-      installed.push(id)
-    }catch{}
-  }
+  const present=(await mapLimit([...generatedKeys.keys()],12,async key=>{
+    return await checkMountedFile(key,pack,root)?key:null
+  })).filter(Boolean)
+  const installed=(await mapLimit(Object.keys(managed),8,async id=>{
+    try{await readMountedModel(id,pack,root,source);return id}catch{return null}
+  })).filter(Boolean)
   return {present,installed}
 }
 

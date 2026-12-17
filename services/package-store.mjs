@@ -43,6 +43,22 @@ export function readModel(id,root=modelRoot){
   return readVerified(root,item.path,item.key?files[item.key]:item)
 }
 
+// Presence check without reading file contents. Startup only needs to
+// know which generated files exist; full checksum verification still
+// happens in readVerified on actual use.
+export async function checkMountedFile(key,pack,root=modelRoot){
+  const group=generatedKeys.get(key)
+  const candidates=group?[join(managedFolder,group,key),key]:[key]
+  const roots=group?[root,pack]:[pack]
+  for(const [i,candidate] of candidates.entries()){
+    try{
+      const info=await stat(await pathFor(roots[i],candidate))
+      if(info.isFile()&&(group||expectedHash(files[key],info.size)))return true
+    }catch{}
+  }
+  return false
+}
+
 const supplements=new Map(Object.entries(conversions).map(([id,item])=>[item.key,id]))
 const extras=entries.filter(([key])=>!generatedKeys.has(key))
 const libraryPath=key=>join('Library',files[key].sha256)
@@ -51,10 +67,15 @@ export async function readMountedFile(key,pack,root=modelRoot,source){
     try{return await readVerified(root,libraryPath(key),files[key])}
     catch{/* An authorized local pack can also provide the same pinned file. */}
   }
+  const group=generatedKeys.get(key)
+  if(group){
+    // Generated files live in the managed store; checking the imported
+    // pack first wasted a failed lookup per file on every startup.
+    try{return await readVerified(root,join(managedFolder,group,key),files[key])}
+    catch{return readPackFile(key,pack)}
+  }
   try{return await readPackFile(key,pack)}
   catch(error){
-    const group=generatedKeys.get(key)
-    if(group)return readVerified(root,join(managedFolder,group,key),files[key])
     const id=supplements.get(key)
     if(id){
       try{return await readModel(id,root)}
