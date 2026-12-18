@@ -364,3 +364,32 @@ pub extern "C" fn bvh_closest(pos:*const f32,bounds:*const f32,left:*const i32,r
         face
     }
 }
+
+// Area-weighted vertex normals (src/math/mesh.js normals()): the generic
+// JS pass over every triangle ran on each epic evaluate (plus shape,
+// torso, sculpt and garment refits calling the same helper). Same
+// accumulation order and zero-length guard as the JS version; triangle
+// indices are static per mesh and stay resident in WASM memory.
+#[no_mangle]
+pub extern "C" fn vertex_normals(pos:*const f32,tri:*const u32,tri_count:usize,out:*mut f32,vert_count:usize){
+    unsafe{
+        for i in 0..vert_count*3{*out.add(i)=0.0}
+        for t in 0..tri_count{
+            let a=(*tri.add(t*3) as usize)*3;
+            let b=(*tri.add(t*3+1) as usize)*3;
+            let c=(*tri.add(t*3+2) as usize)*3;
+            let (x,y,z)=(*pos.add(b)-*pos.add(a),*pos.add(b+1)-*pos.add(a+1),*pos.add(b+2)-*pos.add(a+2));
+            let (xx,yy,zz)=(*pos.add(c)-*pos.add(a),*pos.add(c+1)-*pos.add(a+1),*pos.add(c+2)-*pos.add(a+2));
+            let (dx,dy,dz)=(y*zz-z*yy,z*xx-x*zz,x*yy-y*xx);
+            for k in [a,b,c]{
+                *out.add(k)+=dx;*out.add(k+1)+=dy;*out.add(k+2)+=dz;
+            }
+        }
+        for i in (0..vert_count*3).step_by(3){
+            let (nx,ny,nz)=(*out.add(i),*out.add(i+1),*out.add(i+2));
+            let len=(nx*nx+ny*ny+nz*nz).sqrt();
+            let k=1.0/if len==0.0{1.0}else{len};
+            *out.add(i)=nx*k;*out.add(i+1)=ny*k;*out.add(i+2)=nz*k;
+        }
+    }
+}

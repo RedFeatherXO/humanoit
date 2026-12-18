@@ -1,5 +1,34 @@
+import {kernels, f32, u32} from '../body/kernels.js'
+
 // All runtime geometry uses right-handed, Y-up coordinates and faces +Z.
+// Rust/WASM vertex_normals (rust-kernels) for larger meshes: this generic
+// pass runs on every epic evaluate and in shape/torso/sculpt/garment
+// refits, and the JS triangle loop dominated it. Triangle indices are
+// static per mesh, so they stay resident in WASM memory keyed by the
+// index array; only positions go in and normals come back. Small meshes
+// and non-typed inputs keep the JS loop below (copy overhead would win),
+// as does the time until the kernels finish loading.
+const normalBuffers=new WeakMap()
+function normalsWasm(positions, triangles, out) {
+  if(!(positions instanceof Float32Array)||!(out instanceof Float32Array)||
+     !(triangles instanceof Uint32Array)||out.length!==positions.length||
+     triangles.length<3000)return false
+  const api=kernels()
+  if(!api?.vertex_normals)return false
+  let buf=normalBuffers.get(triangles)
+  if(!buf||buf.posLen!==positions.length){
+    buf={posLen:positions.length,pp:api.alloc(positions.length),
+      tp:api.alloc(triangles.length),op:api.alloc(positions.length)}
+    u32(buf.tp,triangles.length).set(triangles)
+    normalBuffers.set(triangles,buf)
+  }
+  f32(buf.pp,positions.length).set(positions)
+  api.vertex_normals(buf.pp,buf.tp,triangles.length/3,buf.op,positions.length/3)
+  out.set(f32(buf.op,out.length))
+  return true
+}
 export function normals(positions, triangles, out=new Float32Array(positions.length)) {
+  if(normalsWasm(positions,triangles,out))return out
   out.fill(0)
   for (let k=0;k<triangles.length;k+=3) {
     const i=3*triangles[k], j=3*triangles[k+1], l=3*triangles[k+2]
