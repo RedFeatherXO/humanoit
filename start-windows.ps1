@@ -1,6 +1,6 @@
 # Humanoit (perf/load-time) on Windows: starts Companion + Editor.
 # Requirements: Node.js 22.12+ (https://nodejs.org), git. No Rust needed:
-# the WASM kernels are embedded as base64, with a JS fallback.
+# the WASM kernels are embedded as base64 and load directly.
 $ErrorActionPreference = 'Stop'
 Set-Location $PSScriptRoot
 

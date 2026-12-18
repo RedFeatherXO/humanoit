@@ -43,7 +43,7 @@ npm run dev
 ### Windows (perf/load-time branch)
 
 Requirements: Node.js 22.12+ and git. No Rust toolchain needed: the
-Rust/WASM kernels ship embedded as base64 and fall back to plain JS if
+Rust/WASM kernels ship embedded as base64 WebAssembly is required; if it is unavailable the editor shows a clear error instead of running slower fallback code. If
 WebAssembly is unavailable.
 
 ```powershell
