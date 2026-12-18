@@ -12,13 +12,31 @@ function treeFor(surface){
   for(let i=0;i<n;i++)order[i]=3*i
   const left=new Int32Array(2*n+1),right=new Int32Array(2*n+1),bounds=new Float32Array(12*n+6)
   let count=0
+  // Building the skin tree scans every triangle once per tree level
+  // (~146k triangles, ~15 levels), so the inner loops avoid variadic
+  // Math.min/max and repeated index walks: fit() compares directly,
+  // and the partition test reads a once-computed per-triangle
+  // coordinate sum (Float64, same addition order, so the split
+  // decisions and the resulting tree are bit-identical).
+  const sums=new Float64Array(3*n)
+  for(let i=0;i<n;i++){
+    const f=3*i,a=t[f]*3,b=t[f+1]*3,c=t[f+2]*3
+    sums[f]=p[a]+p[b]+p[c];sums[f+1]=p[a+1]+p[b+1]+p[c+1];sums[f+2]=p[a+2]+p[b+2]+p[c+2]
+  }
   function fit(node,start,end){
     const off=6*node
     let x=Infinity,y=x,z=x,X=-x,Y=-x,Z=-x
     for(let i=start;i<end;i++){
       const f=order[i],a=t[f]*3,b=t[f+1]*3,c=t[f+2]*3
-      x=min(x,p[a],p[b],p[c]);y=min(y,p[a+1],p[b+1],p[c+1]);z=min(z,p[a+2],p[b+2],p[c+2])
-      X=max(X,p[a],p[b],p[c]);Y=max(Y,p[a+1],p[b+1],p[c+1]);Z=max(Z,p[a+2],p[b+2],p[c+2])
+      let v=p[a];if(v<x)x=v;if(v>X)X=v
+      v=p[b];if(v<x)x=v;if(v>X)X=v
+      v=p[c];if(v<x)x=v;if(v>X)X=v
+      v=p[a+1];if(v<y)y=v;if(v>Y)Y=v
+      v=p[b+1];if(v<y)y=v;if(v>Y)Y=v
+      v=p[c+1];if(v<y)y=v;if(v>Y)Y=v
+      v=p[a+2];if(v<z)z=v;if(v>Z)Z=v
+      v=p[b+2];if(v<z)z=v;if(v>Z)Z=v
+      v=p[c+2];if(v<z)z=v;if(v>Z)Z=v
     }
     bounds[off]=x;bounds[off+1]=y;bounds[off+2]=z
     bounds[off+3]=X;bounds[off+4]=Y;bounds[off+5]=Z
@@ -36,7 +54,7 @@ function treeFor(surface){
     let split=start
     for(let i=start;i<end;i++){
       const k=order[i]
-      if(p[t[k]*3+axis]+p[t[k+1]*3+axis]+p[t[k+2]*3+axis]>=pivot)continue
+      if(sums[k+axis]>=pivot)continue
       order[i]=order[split];order[split++]=k
     }
     if(split===start||split===end||depth>30)split=(start+end)>>>1
@@ -51,21 +69,28 @@ function treeFor(surface){
   // re-reading shared corners on every refit. Min/max over the unique
   // set is identical to min/max over all corners.
   const leafIndex=new Int32Array(count).fill(-1)
-  const leafRanges=[0],leafVerts=[],leafNodeList=[],seenMark=new Int32Array(p.length/3)
+  // Preallocated: a leaf holds at most 18 corners, so 3n offsets and
+  // count+1 spans are safe upper bounds; JS array pushes over ~250k
+  // entries were a visible slice of build time.
+  const leafBuf=new Uint32Array(3*n),leafSpanBuf=new Uint32Array(count+1)
+  const leafNodeList=[],seenMark=new Int32Array(p.length/3)
+  let leafCursor=0,leafCount=0
   for(let node=0;node<count;node++){
     if(left[node]>0)continue
-    leafIndex[node]=leafRanges.length-1
+    leafIndex[node]=leafCount
     leafNodeList.push(node)
+    leafSpanBuf[leafCount]=leafCursor
     for(let i=-left[node];i<right[node];i++){
       const f=order[i]
       for(let k=0;k<3;k++){
         const v=t[f+k]
-        if(seenMark[v]!==node+1){seenMark[v]=node+1;leafVerts.push(v*3)}
+        if(seenMark[v]!==node+1){seenMark[v]=node+1;leafBuf[leafCursor++]=v*3}
       }
     }
-    leafRanges.push(leafVerts.length)
+    leafCount++
   }
-  const leafOffsets=Uint32Array.from(leafVerts),leafSpans=Uint32Array.from(leafRanges)
+  leafSpanBuf[leafCount]=leafCursor
+  const leafOffsets=leafBuf.slice(0,leafCursor),leafSpans=leafSpanBuf.slice(0,leafCount+1)
   const leafNodes=Uint32Array.from(leafNodeList)
   function fitLeaf(node){
     const off=6*node,leaf=leafIndex[node]
