@@ -35,7 +35,7 @@ export async function readVerified(root,key,record){
     const info=await file.stat()
     if(!info.isFile())throw Error('Unexpected file size.')
     const bytes=await file.readFile()
-    if(generatedKeys.has(key)||[...generatedKeys.keys()].some(k=>key.endsWith('/'+k)))return bytes // local linux: generated encoding differs
+    if(process.platform==='linux'&&(generatedKeys.has(key)||[...generatedKeys.keys()].some(k=>key.endsWith('/'+k))))return bytes // linux-generated encodings differ
     if(!expectedHash(record,info.size))throw Error('Unexpected file size.')
     const stamp=info.size+':'+info.mtimeMs
     if(verifiedCache.get(path)===stamp)return bytes

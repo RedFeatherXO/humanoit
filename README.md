@@ -40,6 +40,25 @@ npm ci
 npm run dev
 ```
 
+### Windows (perf/load-time branch)
+
+Requirements: Node.js 22.12+ and git. No Rust toolchain needed: the
+Rust/WASM kernels ship embedded as base64 and fall back to plain JS if
+WebAssembly is unavailable.
+
+```powershell
+git clone -b perf/load-time https://github.com/RedFeatherXO/humanoit.git
+cd humanoit
+powershell -ExecutionPolicy Bypass -File .\start-windows.ps1
+```
+
+The script installs dependencies on first run, starts the Companion
+(http://127.0.0.1:5868) and the Editor, then open
+http://127.0.0.1:5848/editor, click **Connect** and **Allow
+connection**. Character files are downloaded by the Companion on first
+use; Python for character tools is provisioned automatically
+(managed Python, win32-x64).
+
 Open [localhost:5848/editor](http://localhost:5848/editor). The first setup downloads up to about **440 MB** of editor files, plus the installer and any missing tools. No AI account is required.
 
 1. **Start Companion.** Review **Show command**, copy the Terminal or PowerShell command and run it in a second terminal. Leave it open. If Companion is already running, go straight to **Connect**.

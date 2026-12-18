@@ -207,3 +207,4 @@ leg-widths.json
 *.uasset
 *.fmr
 *.fmo
+/rust/*/target/

@@ -13,7 +13,7 @@ function verified(root,key,name=key){
   const file=join(realpathSync(root),name)
   if(realpathSync(file)!==file)throw Error('Unexpected table file.')
   const bytes=readFileSync(file)
-  if(generatedKeys.has(key))return bytes // local linux generated
+  if(process.platform==='linux'&&generatedKeys.has(key))return bytes // linux-generated encodings differ; Windows/macOS verify normally
   if(!expectedHash(files[key],statSync(file).size))throw Error('Unexpected table file.')
   return validate(bytes,files[key])
 }

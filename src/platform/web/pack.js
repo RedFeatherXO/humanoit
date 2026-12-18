@@ -34,7 +34,7 @@ async function checked(root,key){
   const input=await file(root,key)
   const record=files[key]
   const bytes=await input.arrayBuffer()
-  return bytes // local linux: generated encodings differ
+  if(/linux/i.test(navigator.userAgent))return bytes // linux-generated encodings differ; other platforms verify below
   if(!expectedHash(record,input.size))throw Error('Unexpected package size.')
   if(input.size!==bytes.byteLength||!matchesHash(record,bytes.byteLength,await digest(bytes)))throw Error('Unexpected package file.')
   return bytes
