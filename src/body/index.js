@@ -7,6 +7,7 @@ import { makeForefoot } from './forefoot.js'
 import { makeLandmarks, makeRegions } from './regions.js'
 import { configure, normalized } from './parameters.js'
 import { sculpt } from './shape.js'
+import { kernels, f32, u32 } from './kernels.js'
 export { controls, defaults, presets, poses } from './parameters.js'
 
 function expand(src, indices, out, scale = 1, dy = 0) {
@@ -130,11 +131,48 @@ function createBody(data) {
   let cache = null,
     scale = 1,
     floor = 0
+  // Fused Rust/WASM finish (rust-kernels finish_expand): expand plus
+  // area-weighted normals in one pass instead of three JS passes over
+  // the welded topology on every evaluate. Buffers are allocated once;
+  // triangle and base indices are static. Until the kernels finish
+  // loading (or in tests without them) the JS passes below run, the
+  // same pattern rig.js uses; a failed WASM load still throws hard
+  // from kernels() instead of silently staying on JS.
+  let finishBuf = null
+  const finishWasm = (positions, scale, dy, computeNormals) => {
+    const api = kernels()
+    if (!api?.finish_expand) return false
+    const welded = positions.length / 3
+    if (!finishBuf || finishBuf.welded !== welded) {
+      finishBuf = {
+        welded,
+        pp: api.alloc(positions.length),
+        tp: api.alloc(weldedIndices.length),
+        bp: api.alloc(vertexCount),
+        sp: api.alloc(positions.length),
+        op: api.alloc(m.positions.length),
+        np: api.alloc(m.normals.length),
+      }
+      u32(finishBuf.tp, weldedIndices.length).set(weldedIndices)
+      u32(finishBuf.bp, vertexCount).set(baseIndex)
+    }
+    f32(finishBuf.pp, positions.length).set(positions)
+    api.finish_expand(
+      finishBuf.pp, finishBuf.tp, weldedIndices.length / 3, finishBuf.bp,
+      vertexCount, welded, finishBuf.sp, finishBuf.op, finishBuf.np,
+      scale, dy, computeNormals ? 1 : 0
+    )
+    m.positions.set(f32(finishBuf.op, m.positions.length))
+    if (computeNormals) m.normals.set(f32(finishBuf.np, m.normals.length))
+    return true
+  }
   const finish = (positions, rig, scale, dy, computeNormals = true) => {
-    expand(positions, baseIndex, m.positions, scale, dy)
-    if (computeNormals) {
-      normals(positions, weldedIndices, n)
-      expand(n, baseIndex, m.normals)
+    if (!finishWasm(positions, scale, dy, computeNormals)) {
+      expand(positions, baseIndex, m.positions, scale, dy)
+      if (computeNormals) {
+        normals(positions, weldedIndices, n)
+        expand(n, baseIndex, m.normals)
+      }
     }
     storeState(rig, m.joints, m.rotations, m.scales, scale, dy)
     return m

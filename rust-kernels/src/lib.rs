@@ -129,3 +129,45 @@ pub extern "C" fn packed_apply(coeff:*const f32,scales:*const f32,offsets:*const
         }
     }
 }
+
+// Fused finish step of body evaluate(): expand welded positions through
+// base_index (with scale/dy) and, when asked, compute area-weighted
+// vertex normals over the welded triangles and expand those too. This
+// was three JS passes over ~74k welded / ~147k triangles on every
+// slider evaluate; one WASM pass plus memcpy in/out replaces them.
+#[no_mangle]
+pub extern "C" fn finish_expand(pos:*const f32,tri:*const u32,tri_count:usize,base_index:*const u32,vert_count:usize,welded_count:usize,scratch:*mut f32,out_pos:*mut f32,out_norm:*mut f32,scale:f32,dy:f32,compute_normals:u32){
+    unsafe{
+        for j in 0..vert_count{
+            let k=(*base_index.add(j) as usize)*3; let i=j*3;
+            *out_pos.add(i)=*pos.add(k)*scale;
+            *out_pos.add(i+1)=*pos.add(k+1)*scale+dy;
+            *out_pos.add(i+2)=*pos.add(k+2)*scale;
+        }
+        if compute_normals==0{return}
+        for i in 0..welded_count*3{*scratch.add(i)=0.0}
+        for t in 0..tri_count{
+            let a=(*tri.add(t*3) as usize)*3;
+            let b=(*tri.add(t*3+1) as usize)*3;
+            let c=(*tri.add(t*3+2) as usize)*3;
+            let (x,y,z)=(*pos.add(b)-*pos.add(a),*pos.add(b+1)-*pos.add(a+1),*pos.add(b+2)-*pos.add(a+2));
+            let (xx,yy,zz)=(*pos.add(c)-*pos.add(a),*pos.add(c+1)-*pos.add(a+1),*pos.add(c+2)-*pos.add(a+2));
+            let (dx,dy2,dz)=(y*zz-z*yy,z*xx-x*zz,x*yy-y*xx);
+            for k in [a,b,c]{
+                *scratch.add(k)+=dx;*scratch.add(k+1)+=dy2;*scratch.add(k+2)+=dz;
+            }
+        }
+        for i in (0..welded_count*3).step_by(3){
+            let (nx,ny,nz)=(*scratch.add(i),*scratch.add(i+1),*scratch.add(i+2));
+            let len=(nx*nx+ny*ny+nz*nz).sqrt();
+            let k=1.0/if len==0.0{1.0}else{len};
+            *scratch.add(i)=nx*k;*scratch.add(i+1)=ny*k;*scratch.add(i+2)=nz*k;
+        }
+        for j in 0..vert_count{
+            let k=(*base_index.add(j) as usize)*3; let i=j*3;
+            *out_norm.add(i)=*scratch.add(k);
+            *out_norm.add(i+1)=*scratch.add(k+1);
+            *out_norm.add(i+2)=*scratch.add(k+2);
+        }
+    }
+}
