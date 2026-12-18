@@ -11,6 +11,13 @@ import {previewVersionPlugin} from './services/preview-version.mjs'
 import {webAssets} from './services/web-assets.mjs'
 import {coffeeRoutes} from './deploy/coffee.mjs'
 import {defineConfig} from 'vite'
+import {execSync} from 'node:child_process'
+// Build stamp for the perf report: which commit Meik actually tested.
+const gitStamp=(()=>{try{
+  const commit=execSync('git rev-parse --short HEAD',{encoding:'utf8'}).trim()
+  const dirty=execSync('git status --porcelain',{encoding:'utf8'}).trim()!=='' 
+  return commit+(dirty?'-dirty':'')
+}catch{return 'unknown'}})()
 import {fileURLToPath} from 'node:url'
 // Several studios launch Vite against the same package. A second optimizer
 // must never replace a running editor's lazy export and worker chunks.
@@ -29,6 +36,8 @@ export default defineConfig(({mode})=>{
     resolve:{alias:{'@/editor':fileURLToPath(new URL('./src/app/nixie/vfx-editor/editor',import.meta.url)),
       '@/lib':fileURLToPath(new URL('./src/app/nixie/vfx-editor/lib',import.meta.url))}},
     esbuild:{jsx:'automatic'},
+    define:{__HUMANOIT_COMMIT__:JSON.stringify(gitStamp),
+      __HUMANOIT_BUILT_AT__:JSON.stringify(new Date().toISOString())},
     cacheDir:'node_modules/.vite-humanoit-'+cacheKey,
     base:web?'/':'./',worker:{format:'es',plugins:()=>[previewVersionPlugin(web)]},
     plugins:[previewVersionPlugin(web),...plugins,...(!web?[webAssets(false)]:[]),

@@ -7,6 +7,7 @@ const data = {
   load: {},
   panels: {},
   sliders: [],
+  sliderSessions: [],
   longtasks: [],
   frames: [],
   actions: [],
@@ -16,6 +17,8 @@ const data = {
 let lastBusyAt = 0 // last frame >50ms or longtask, for settled detection
 let lastScaleKey = ''
 let lastClick = null
+let activePanel = null
+let activeDrag = null
 
 function record(bucket, name, ms) {
   const list = bucket[name] ??= []
@@ -36,7 +39,9 @@ export function installPerfReport() {
     loadEventMs: Math.round(nav.loadEventEnd),
     responseEndMs: Math.round(nav.responseEnd),
   }
-  data.load.readyMs = Math.round(performance.now())
+  data.load.scriptStartMs = Math.round(performance.now())
+  data.load.readyMs = data.load.scriptStartMs // compat: script start, not editor ready
+  data.load.viewport = {width: innerWidth, height: innerHeight, devicePixelRatio}
 
   try {
     new PerformanceObserver(list => {
@@ -82,6 +87,10 @@ export function installPerfReport() {
   setInterval(() => {
     const q = quality()
     if (!q) return
+    if (!data.load.editorReadyMs && document.querySelector('canvas')) {
+      data.load.editorReadyMs = Math.round(performance.now())
+      data.load.firstQualityMs = data.load.editorReadyMs
+    }
     const key = [q.scale, q.pressure, q.samples, q.processing].join('/')
     if (key === lastScaleKey) return
     lastScaleKey = key
@@ -113,23 +122,23 @@ export function installPerfReport() {
   }).observe(document.body, { childList: true, subtree: true })
 
   document.addEventListener('click', event => {
-    const el = event.target.closest?.('button,[role=button]')
-    const label = el?.textContent?.trim()
+    const el = event.target.closest?.('button,[role=button],[aria-label],[title]')
+    const label = (el?.textContent?.trim() || el?.getAttribute?.('aria-label') || el?.title || '').trim()
     if (!label || label === 'Perf-Bericht kopieren') return
+    if (PANELS.includes(label)) activePanel = label
     const start = performance.now()
     const q0 = quality()
     if (PANELS.includes(label)) settle(start, ms => record(data.panels, label, ms))
     settledMs(start).then(ms => {
       const q = quality()
       data.actions.push({
-        label: label.slice(0, 80), atMs: Math.round(start), settledMs: ms,
+        label: label.slice(0, 80), panel: activePanel,
+        kind: PANELS.includes(label) ? 'panel'
+          : activePanel === 'Hair' ? 'hair'
+          : activePanel === 'Clothing' ? 'clothing' : 'action',
+        atMs: Math.round(start), settledMs: ms, settledCapped: ms >= 30000,
         scaleBefore: q0?.scale ?? null, scaleAfter: q?.scale ?? null,
         pressureAfter: q?.pressure ?? null,
-        // Time from action until scale first reached >=0.9 again.
-        fullResMs: (() => {
-          const hit = data.scaleTimeline.find(t => t.atMs >= start && t.scale >= 0.9)
-          return hit ? hit.atMs - Math.round(start) : null
-        })(),
       })
       if (data.actions.length > 100) data.actions.shift()
     })
@@ -140,9 +149,41 @@ export function installPerfReport() {
     if (el?.type !== 'range') return
     const start = performance.now()
     const name = el.getAttribute('aria-label') || el.name || 'slider'
+    if (!activeDrag || activeDrag.el !== el)
+      activeDrag = {el, name, panel: activePanel, startAt: start, lastAt: start,
+        inputs: 0, fromValue: el.value, visibleMs: [], scaleBefore: quality()?.scale ?? null}
+    activeDrag.inputs++
+    activeDrag.lastAt = start
+    const drag = activeDrag
     settle(start, ms => {
-      data.sliders.push({ name, ms: Math.round(ms), atMs: Math.round(start) })
+      data.sliders.push({ name, panel: drag.panel, ms: Math.round(ms), atMs: Math.round(start) })
       if (data.sliders.length > 100) data.sliders.shift()
+      if (drag.visibleMs.length < 50) drag.visibleMs.push(Math.round(ms))
+    })
+  }, true)
+
+  // 'change' fires on release = commit. Settled from commit is what the
+  // user waits for after letting go of a face slider.
+  document.addEventListener('change', event => {
+    const el = event.target
+    if (el?.type !== 'range' || !activeDrag || activeDrag.el !== el) return
+    const drag = activeDrag
+    activeDrag = null
+    const commitAt = performance.now()
+    settledMs(commitAt).then(ms => {
+      const q = quality()
+      data.sliderSessions.push({
+        name: drag.name, panel: drag.panel, inputs: drag.inputs,
+        fromValue: drag.fromValue, toValue: el.value,
+        dragMs: Math.round(commitAt - drag.startAt),
+        visible: stats(drag.visibleMs),
+        commitSettledMs: ms, settledCapped: ms >= 30000,
+        totalSettledMs: Math.round(commitAt - drag.startAt) + ms,
+        atMs: Math.round(drag.startAt), commitAtMs: Math.round(commitAt),
+        scaleBefore: drag.scaleBefore, scaleAfter: q?.scale ?? null,
+        pressureAfter: q?.pressure ?? null,
+      })
+      if (data.sliderSessions.length > 100) data.sliderSessions.shift()
     })
   }, true)
 
@@ -203,27 +244,50 @@ function gpuInfo() {
   } catch { return null }
 }
 
+function fullRes(action) {
+  const after = data.scaleTimeline.filter(t => t.atMs >= action.atMs && t.scale != null)
+  const minScaleAfter = after.length ? Math.min(...after.map(t => t.scale)) : null
+  if (minScaleAfter == null || minScaleAfter >= 0.9)
+    return {fullResMs: action.scaleBefore >= 0.9 ? 0 : null, minScaleAfter}
+  const drop = after.findIndex(t => t.scale < 0.9)
+  const hit = after.slice(drop).find(t => t.scale >= 0.9)
+  return {fullResMs: hit ? hit.atMs - action.atMs : null, minScaleAfter}
+}
+
 export function buildReport() {
   return {
     type: 'humanoit-perf-report',
-    version: 2,
+    version: 3,
+    build: {
+      commit: typeof __HUMANOIT_COMMIT__ !== 'undefined' ? __HUMANOIT_COMMIT__ : 'unknown',
+      builtAt: typeof __HUMANOIT_BUILT_AT__ !== 'undefined' ? __HUMANOIT_BUILT_AT__ : null,
+      mode: import.meta.env?.MODE ?? null,
+    },
+    captured: ['load phases', 'panels incl Face/Eyes/Wire', 'slider drag+commit settled',
+      'hair/clothing actions settled', 'resolution/pressure/fullResMs', 'errors',
+      'frames/longtasks', 'gpu/browser', 'build commit'], 
     timestamp: new Date().toISOString(),
     startedAt: data.startedAt,
     url: location.href,
     userAgent: navigator.userAgent,
     hardwareConcurrency: navigator.hardwareConcurrency,
     deviceMemoryGB: navigator.deviceMemory ?? null,
+    platform: navigator.platform ?? null,
+    language: navigator.language ?? null,
+    screen: {width: screen.width, height: screen.height},
     gpu: gpuInfo(),
     load: data.load,
     panelsMs: Object.fromEntries(Object.entries(data.panels).map(([k, v]) => [k, { values: v, ...stats(v) }])),
-    actions: data.actions,
+    actions: data.actions.map(a => ({...a, ...fullRes(a)})),
     actionStats: stats(data.actions.map(a => a.settledMs)),
     scaleTimeline: data.scaleTimeline,
     currentQuality: window.__humanoitQuality ? { ...window.__humanoitQuality } : null,
     errors: data.errors,
     sliders: data.sliders,
+    sliderSessions: data.sliderSessions.map(a => ({...a, ...fullRes({...a, atMs: a.commitAtMs})})),
+    sliderSessionStats: stats(data.sliderSessions.map(s => s.commitSettledMs)),
     sliderStats: stats(data.sliders.map(s => s.ms)),
-    frames: stats(data.frames),
+    frames: {...stats(data.frames), over50ms: data.frames.filter(f => f > 50).length},
     longtasks: {
       count: data.longtasks.length,
       totalMs: data.longtasks.reduce((a, t) => a + t.durationMs, 0),
