@@ -1,4 +1,5 @@
 import {stepper} from './nixie/stepper.js'
+import {dragCoalescer} from './drag-coalesce.js'
 import {createElement,BriefcaseBusiness,History,Menu,Coffee,Heart,Lock,LoaderCircle,ExternalLink,Clock,Scissors,Square,UserRound,PersonStanding,ScanFace,Move3D,Hand,Footprints,Shirt,Orbit,Undo2,Redo2,FilePlus2,FolderOpen,Save,Download,ChevronDown,ChevronUp,ChevronLeft,ChevronRight,SlidersHorizontal,Check,Pin,PinOff,Search,Plus,Minus,Maximize,Scan,Rotate3D,RotateCcw,Box,Sun,Grid3X3,Camera,Bone,CircleHelp,Eye,EyeOff,Trash2,X,Upload,FileText,Ellipsis,Layers,ScanLine,Library,Folder,Palette,VenetianMask,Ruler,Move,Axis3D,Combine,Blend,MousePointer2,Keyboard,TriangleAlert,ArrowUpRight,Sparkles,Copy,Columns2,PanelLeft,PanelRight,LockKeyhole,LockKeyholeOpen,Globe,ZoomIn,ZoomOut,Focus,Frame,Activity,FlipHorizontal2,Link2,Unlink,MoveHorizontal,Monitor,Split,Play,Pause,Notebook,Brush,Smile,Info,Waypoints,CircleDot,FileDown,FileUp,Component,Moon,SwatchBook,Settings,Image,ArrowRightLeft,SwitchCamera,RefreshCw,Archive,FileBox,FileJson2,FileSpreadsheet,BookOpen,Expand,Minimize2,Maximize2} from 'lucide'
 const icons={BriefcaseBusiness,History,Menu,Coffee,Heart,Lock,LoaderCircle,ExternalLink,Clock,Scissors,Square,UserRound,PersonStanding,ScanFace,Move3D,Hand,Footprints,Shirt,Orbit,Undo2,Redo2,FilePlus2,FolderOpen,Save,Download,ChevronDown,ChevronUp,ChevronLeft,ChevronRight,SlidersHorizontal,Check,Pin,PinOff,Search,Plus,Minus,Maximize,Scan,Rotate3D,RotateCcw,Box,Sun,Grid3X3,Camera,Bone,CircleHelp,Eye,EyeOff,Trash2,X,Upload,FileText,Ellipsis,Layers,ScanLine,Library,Folder,Palette,VenetianMask,Ruler,Move,Axis3D,Combine,Blend,MousePointer2,Keyboard,TriangleAlert,ArrowUpRight,Sparkles,Copy,Columns2,PanelLeft,PanelRight,LockKeyhole,LockKeyholeOpen,Globe,ZoomIn,ZoomOut,Focus,Frame,Activity,FlipHorizontal2,Link2,Unlink,MoveHorizontal,Monitor,Split,Play,Pause,Notebook,Brush,Smile,Info,Waypoints,CircleDot,FileDown,FileUp,Component,Moon,SwatchBook,Settings,Image,ArrowRightLeft,SwitchCamera,RefreshCw,Archive,FileBox,FileJson2,FileSpreadsheet,BookOpen,Expand,Minimize2,Maximize2}
 export const $=(query,root=document)=>root.querySelector(query)
@@ -143,7 +144,16 @@ export function slider(ctx,c,read,write,extra={}){
       for(const b of box.querySelectorAll('button'))b.disabled=track.disabled
     }
   }
+  // Drag samples coalesce to the latest value per frame; end/commit
+  // flushes the queued sample first, so the final value, the preview
+  // warm-up and the undo checkpoint behave exactly as before.
+  const drag=dragCoalescer(v=>sendNow(v,'drag'))
   function send(v,phase){
+    if(phase==='drag')return drag.push(v)
+    drag.flush()
+    sendNow(v,phase)
+  }
+  function sendNow(v,phase){
     if(!Number.isFinite(v))return refresh()
     const x=clamp(v,min,max)
     // Chrome serializes range.value with fewer significant digits than
