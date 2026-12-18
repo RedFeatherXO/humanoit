@@ -51,15 +51,15 @@ test('bvh_refit matches JS refit bounds exactly', async () => {
     }
   }
   const pp = api.alloc(pos.length), lop = api.alloc(leafOffsets.length)
-  const lsp = api.alloc(leafSpans.length), lnp = api.alloc(L)
+  const lsp = api.alloc(leafSpans.length), lip = api.alloc(count)
   const lp = api.alloc(count), rp = api.alloc(count), bp = api.alloc(6 * count)
   f32(pp, pos.length).set(pos)
   u32(lop, leafOffsets.length).set(leafOffsets)
   u32(lsp, leafSpans.length).set(leafSpans)
-  u32(lnp, L).set(leafNodes)
+  u32(lip, count).set(leafIndex)
   u32(lp, count).set(left)
   u32(rp, count).set(right)
-  api.bvh_refit(pp, lop, lsp, lnp, lp, rp, bp, count, L)
+  api.bvh_refit(pp, lop, lsp, lip, lp, rp, bp, count)
   assert.deepEqual([...f32(bp, 6 * count)], [...ref])
 })
 

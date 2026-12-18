@@ -74,12 +74,11 @@ function treeFor(surface){
   // count+1 spans are safe upper bounds; JS array pushes over ~250k
   // entries were a visible slice of build time.
   const leafBuf=new Uint32Array(3*n),leafSpanBuf=new Uint32Array(count+1)
-  const leafNodeList=[],seenMark=new Int32Array(p.length/3)
+  const seenMark=new Int32Array(p.length/3)
   let leafCursor=0,leafCount=0
   for(let node=0;node<count;node++){
     if(left[node]>0)continue
     leafIndex[node]=leafCount
-    leafNodeList.push(node)
     leafSpanBuf[leafCount]=leafCursor
     for(let i=-left[node];i<right[node];i++){
       const f=order[i]
@@ -92,7 +91,11 @@ function treeFor(surface){
   }
   leafSpanBuf[leafCount]=leafCursor
   const leafOffsets=leafBuf.slice(0,leafCursor),leafSpans=leafSpanBuf.slice(0,leafCount+1)
-  const leafNodes=Uint32Array.from(leafNodeList)
+  // Ascending offsets per leaf: refit reads positions in address
+  // order instead of triangle-corner order. Min/max over the same
+  // unique set, so bounds are unchanged.
+  for(let leaf=0;leaf<leafCount;leaf++)
+    leafOffsets.subarray(leafSpans[leaf],leafSpans[leaf+1]).sort()
   function fitLeaf(node){
     const off=6*node,leaf=leafIndex[node]
     let x=Infinity,y=x,z=x,X=-x,Y=-x,Z=-x
@@ -139,13 +142,13 @@ function treeFor(surface){
   function ensureRefitBuf(api){
     if(refitBuf)return refitBuf
     refitBuf={pp:api.alloc(p.length),lop:api.alloc(leafOffsets.length),
-      lsp:api.alloc(leafSpans.length),lnp:api.alloc(leafNodes.length),
+      lsp:api.alloc(leafSpans.length),lip:api.alloc(count),
       lp:api.alloc(count),rp:api.alloc(count),bp:api.alloc(6*count),
       op:api.alloc(order.length),ip:api.alloc(t.length),
       outp:api.bvh_closest?api.alloc_f64(8):0,outView:null}
     u32(refitBuf.lop,leafOffsets.length).set(leafOffsets)
     u32(refitBuf.lsp,leafSpans.length).set(leafSpans)
-    u32(refitBuf.lnp,leafNodes.length).set(leafNodes)
+    u32(refitBuf.lip,count).set(leafIndex.subarray(0,count))
     // Int32 topology through a Uint32 view keeps the bit pattern.
     u32(refitBuf.lp,count).set(left.subarray(0,count))
     u32(refitBuf.rp,count).set(right.subarray(0,count))
@@ -159,8 +162,8 @@ function treeFor(surface){
     if(!api?.bvh_refit)return false
     ensureRefitBuf(api)
     f32(refitBuf.pp,p.length).set(p)
-    api.bvh_refit(refitBuf.pp,refitBuf.lop,refitBuf.lsp,refitBuf.lnp,
-      refitBuf.lp,refitBuf.rp,refitBuf.bp,count,leafNodes.length)
+    api.bvh_refit(refitBuf.pp,refitBuf.lop,refitBuf.lsp,refitBuf.lip,
+      refitBuf.lp,refitBuf.rp,refitBuf.bp,count)
     bounds.set(f32(refitBuf.bp,6*count))
     // Positions and bounds in WASM memory now match this frame, so
     // closest() can run there too until a JS region refit moves on.
@@ -236,8 +239,8 @@ function treeFor(surface){
           const k=offsets[j]
           wp[k]=source[k];wp[k+1]=source[k+1];wp[k+2]=source[k+2]
         }
-        api.bvh_refit(refitBuf.pp,refitBuf.lop,refitBuf.lsp,refitBuf.lnp,
-          refitBuf.lp,refitBuf.rp,refitBuf.bp,count,leafNodes.length)
+        api.bvh_refit(refitBuf.pp,refitBuf.lop,refitBuf.lsp,refitBuf.lip,
+          refitBuf.lp,refitBuf.rp,refitBuf.bp,count)
         bounds.set(f32(refitBuf.bp,6*count))
         wasmCurrent=!!api.bvh_closest
         return
@@ -432,8 +435,8 @@ function treeFor(surface){
     if(!api?.bvh_refit)return
     ensureRefitBuf(api)
     f32(refitBuf.pp,p.length).set(p)
-    api.bvh_refit(refitBuf.pp,refitBuf.lop,refitBuf.lsp,refitBuf.lnp,
-      refitBuf.lp,refitBuf.rp,refitBuf.bp,count,leafNodes.length)
+    api.bvh_refit(refitBuf.pp,refitBuf.lop,refitBuf.lsp,refitBuf.lip,
+      refitBuf.lp,refitBuf.rp,refitBuf.bp,count)
     bounds.set(f32(refitBuf.bp,6*count))
     wasmCurrent=!!api.bvh_closest
   }

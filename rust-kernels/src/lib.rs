@@ -240,33 +240,41 @@ pub extern "C" fn sparse_relu(features:*const f32,row:*const u32,col:*const u32,
 // only positions change per call. Bounds are bit-identical to the
 // JS refit: same min/max over the same vertex set.
 #[no_mangle]
-pub extern "C" fn bvh_refit(pos:*const f32,leaf_offsets:*const u32,leaf_spans:*const u32,leaf_nodes:*const u32,left:*const i32,right:*const i32,bounds:*mut f32,count:usize,leaves:usize){
+pub extern "C" fn bvh_refit(pos:*const f32,leaf_offsets:*const u32,leaf_spans:*const u32,leaf_index:*const i32,left:*const i32,right:*const i32,bounds:*mut f32,count:usize){
+    // One reverse pass over the preorder node ids (children always
+    // follow their parent): leaves fit and internal nodes merge in
+    // the same pass instead of fitting every leaf first and merging
+    // in a second one. Branch min/max, not f32::min/max: on wasm32
+    // those lower to NaN-check sequences and measured ~2x slower
+    // here; the branch form also matches the JS refit exactly
+    // (a NaN vertex is ignored by both comparisons).
     unsafe{
-        for leaf in 0..leaves{
-            let off=6**leaf_nodes.add(leaf) as usize;
-            let start=*leaf_spans.add(leaf) as usize;
-            let end=*leaf_spans.add(leaf+1) as usize;
-            let (mut x,mut y,mut z)=(f32::INFINITY,f32::INFINITY,f32::INFINITY);
-            let (mut xx,mut yy,mut zz)=(f32::NEG_INFINITY,f32::NEG_INFINITY,f32::NEG_INFINITY);
-            for i in start..end{
-                let v=*leaf_offsets.add(i) as usize;
-                let (vx,vy,vz)=(*pos.add(v),*pos.add(v+1),*pos.add(v+2));
-                if vx<x{x=vx} if vx>xx{xx=vx}
-                if vy<y{y=vy} if vy>yy{yy=vy}
-                if vz<z{z=vz} if vz>zz{zz=vz}
-            }
-            *bounds.add(off)=x;*bounds.add(off+1)=y;*bounds.add(off+2)=z;
-            *bounds.add(off+3)=xx;*bounds.add(off+4)=yy;*bounds.add(off+5)=zz;
-        }
         for node in (0..count).rev(){
             let a=*left.add(node);
-            if a<=0{continue}
-            let (off,a,b)=(6*node,a as usize,*right.add(node) as usize);
-            for k in 0..3{
-                let (u,v)=(*bounds.add(6*a+k),*bounds.add(6*b+k));
-                *bounds.add(off+k)=if u<v{u}else{v};
-                let (u,v)=(*bounds.add(6*a+3+k),*bounds.add(6*b+3+k));
-                *bounds.add(off+3+k)=if u>v{u}else{v};
+            let off=6*node;
+            if a<=0{
+                let leaf=*leaf_index.add(node) as usize;
+                let start=*leaf_spans.add(leaf) as usize;
+                let end=*leaf_spans.add(leaf+1) as usize;
+                let (mut x,mut y,mut z)=(f32::INFINITY,f32::INFINITY,f32::INFINITY);
+                let (mut xx,mut yy,mut zz)=(f32::NEG_INFINITY,f32::NEG_INFINITY,f32::NEG_INFINITY);
+                for i in start..end{
+                    let v=*leaf_offsets.add(i) as usize;
+                    let (vx,vy,vz)=(*pos.add(v),*pos.add(v+1),*pos.add(v+2));
+                    if vx<x{x=vx} if vx>xx{xx=vx}
+                    if vy<y{y=vy} if vy>yy{yy=vy}
+                    if vz<z{z=vz} if vz>zz{zz=vz}
+                }
+                *bounds.add(off)=x;*bounds.add(off+1)=y;*bounds.add(off+2)=z;
+                *bounds.add(off+3)=xx;*bounds.add(off+4)=yy;*bounds.add(off+5)=zz;
+            }else{
+                let (a,b)=(6*a as usize,6**right.add(node) as usize);
+                for k in 0..3{
+                    let (u,v)=(*bounds.add(a+k),*bounds.add(b+k));
+                    *bounds.add(off+k)=if u<v{u}else{v};
+                    let (u,v)=(*bounds.add(a+3+k),*bounds.add(b+3+k));
+                    *bounds.add(off+3+k)=if u>v{u}else{v};
+                }
             }
         }
     }
