@@ -6,10 +6,22 @@ import {inspectCheek} from './focus.js'
 import {skinGroups,skinDefaults,skinLibrary,tones,finishes,views,applyFinish} from './parameters.js'
 
 // Inspector state is local. Diagnostic channels never go into a saved look.
-export function skinPanel({read,change,base,saved,resetLabel,focus,stage,view,onMacro,packages,open=new Map()}){
+export function skinPanel({read,change,base,saved,resetLabel,focus,stage,view,onMacro,packages,open=new Map(),bindRows}){
   const root=document.createElement('div')
   const epic=stage.figure.body.engine==='epic'
   const groups=skinGroups.filter(g=>epic||g.name!=='Body detail')
+  // Collapsed groups build their slider rows only on first open, like
+  // the lazy sections in app/ui.js: most of this panel's DOM sits in
+  // groups nobody has opened. details[data-lazy]/buildLazy is the same
+  // contract the control filter and finder already build through, and
+  // bindRows (the editor's stepper wrapping) runs for the new rows.
+  const isOpen=name=>open.get(name)??['Library detail','Body detail','Pigment'].includes(name)
+  const rowsHtml=(name,controls)=>`
+      ${name==='Photo detail'?'<div class="sk-actions"><button class="sk-map">Remove photo detail</button></div>':''}
+      ${controls.map(c=>`<div class="sk-row" data-control="${c.id}" title="${c.tip}">
+        <div><label for="sk-${c.id}">${c.label}</label><input type="number" aria-label="${c.label} value" step="${c.step}" min="${c.min}" max="${c.max}"><span>${c.unit}</span><button aria-label="Reset ${c.label}" title="Reset ${c.label}">↺</button></div>
+        <input id="sk-${c.id}" type="range" aria-label="${c.label}" min="${c.min}" max="${c.max}" step="${c.step}">
+      </div>`).join('')}`
   root.className='skin-panel'
   root.innerHTML=`
     <div class="sk-intro">
@@ -22,13 +34,8 @@ export function skinPanel({read,change,base,saved,resetLabel,focus,stage,view,on
       <div class="sk-colors">${tones.map(t=>`<button aria-label="Skin tone ${t}" title="${t}" style="background:${t}"></button>`).join('')}</div>
       <label class="sk-view">Finish<select aria-label="Skin finish">${Object.keys(finishes).map(v=>'<option>'+v+'</option>').join('')}<option disabled>Custom</option></select></label>
     </div>
-    ${groups.map(({name,controls})=>`<details ${name==='Library detail'?'class="sk-library"':''} ${(open.get(name)??['Library detail','Body detail','Pigment'].includes(name))?'open':''}>
-      <summary>${name}</summary>
-      ${name==='Photo detail'?'<div class="sk-actions"><button class="sk-map">Remove photo detail</button></div>':''}
-      ${controls.map(c=>`<div class="sk-row" data-control="${c.id}" title="${c.tip}">
-        <div><label for="sk-${c.id}">${c.label}</label><input type="number" aria-label="${c.label} value" step="${c.step}" min="${c.min}" max="${c.max}"><span>${c.unit}</span><button aria-label="Reset ${c.label}" title="Reset ${c.label}">↺</button></div>
-        <input id="sk-${c.id}" type="range" aria-label="${c.label}" min="${c.min}" max="${c.max}" step="${c.step}">
-      </div>`).join('')}
+    ${groups.map(({name,controls})=>`<details ${name==='Library detail'?'class="sk-library"':''} ${isOpen(name)?'open':'data-lazy'}>
+      <summary>${name}</summary>${isOpen(name)?rowsHtml(name,controls):''}
     </details>`).join('')}
     <div class="sk-files"><button>Import skin</button><button>Save skin</button><input type="file" accept=".json" hidden></div>
     <p role="status"></p>`
@@ -60,8 +67,10 @@ export function skinPanel({read,change,base,saved,resetLabel,focus,stage,view,on
     one('.sk-library').classList.toggle('sk-inactive',s.skinLibrary==='procedural')
     textureChanged()
     const remove=one('.sk-map')
-    remove.disabled=!look.faceMap
-    remove.textContent=look.faceMap?'Remove photo detail':'No photo detail yet'
+    if(remove){
+      remove.disabled=!look.faceMap
+      remove.textContent=look.faceMap?'Remove photo detail':'No photo detail yet'
+    }
     color.value=s.skin||base()
     one('output').textContent=color.value.toUpperCase()
     chips.forEach((b,i)=>b.setAttribute('aria-pressed',tones[i]===color.value))
@@ -106,10 +115,33 @@ export function skinPanel({read,change,base,saved,resetLabel,focus,stage,view,on
   bind(color,look=>look.skin=color.value)
   chips.forEach((b,i)=>b.onclick=()=>edit(look=>look.skin=tones[i]))
   finish.onchange=()=>{const key=finish.value;edit(look=>applyFinish(look,key))}
-  one('.sk-map').onclick=()=>edit(look=>{delete look.faceMap})
   one('.sk-reset').onclick=()=>{diagnostic(0);edit(look=>Object.assign(look,saved?skinValues(saved()):{...skinDefaults,skinLibrary:'procedural',skin:base(),faceMap:null}))}
   all('details').forEach((box,i)=>{
     const {name,controls}=groups[i]
+    box.ontoggle=()=>{
+      if(box.open)box.buildLazy?.()
+      if(box.isConnected&&!box.hasAttribute('data-filter'))open.set(name,box.open)
+    }
+    if(box.hasAttribute('data-lazy')){
+      let built=false
+      box.buildLazy=()=>{
+        if(built)return
+        built=true
+        delete box.dataset.lazy
+        box.insertAdjacentHTML('beforeend',rowsHtml(name,controls))
+        bindGroup(box,name,controls)
+        bindRows?.(box)
+        refresh()
+      }
+      return
+    }
+    bindGroup(box,name,controls)
+  })
+  function bindGroup(box,name,controls){
+    if(name==='Photo detail'){
+      const remove=box.querySelector('.sk-map')
+      if(remove)remove.onclick=()=>edit(look=>{delete look.faceMap})
+    }
     if(name==='Body detail'&&!stage.figure.surface.uniforms.bodyDetailMap.value){
       box.querySelectorAll('.sk-row').forEach(row=>row.remove())
       const note=document.createElement('p')
@@ -120,7 +152,6 @@ export function skinPanel({read,change,base,saved,resetLabel,focus,stage,view,on
     if(name==='Body detail'){
       box.append(textureStatus)
     }
-    box.ontoggle=()=>{if(box.isConnected&&!box.hasAttribute('data-filter'))open.set(name,box.open)}
     box.querySelectorAll('.sk-row').forEach((row,j)=>{
       const c=controls[j],[num,bar]=row.querySelectorAll('input'),button=row.querySelector('button')
       if(c.id==='skinBodyTexture'){
@@ -145,7 +176,7 @@ export function skinPanel({read,change,base,saved,resetLabel,focus,stage,view,on
       }
       rows.push({c,bar,num,button,row})
     })
-  })
+  }
   const file=one('[type=file]'),[load,save]=all('.sk-files button')
   load.onclick=()=>file.click()
   file.onchange=async()=>{

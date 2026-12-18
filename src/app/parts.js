@@ -24,6 +24,7 @@ import {templateFor} from '../posing/templates.js'
 import {div,h,span,button,tool,choose,toggle,select,row,titleRow,info,note,slider,section,component,groupBy,picker,colorPicker,pressed,fmt,attr} from './ui.js'
 import {hairPanel} from '../hair-studio/panel.js'
 import {skinPanel} from '../skin/panel.js'
+import {bindSkinFields} from './nixie/stepper.js'
 import {appearanceControls} from '../studio/fabric.js'
 import {moods,defaultKeyElevation,localLights} from '../studio/rig-light.js'
 import {wardrobeItems} from '../wardrobe/index.js'
@@ -78,7 +79,7 @@ export function stylePanel(ctx){
       packages:()=>ctx.preferences('packages'),
       saved:()=>ctx.origin.state.look,resetLabel:()=>ctx.resetLabel,
       stage:ctx.stage,view:ctx.view,read:()=>ctx.s.look,base:()=>ctx.library?.get(ctx.s.preset)?.look?.skin||lookFor(ctx.s.preset,ctx.s.engine).skin,
-      focus:id=>ctx.focus(id),onMacro:()=>{if(ctx.isolatedHands)ctx.crop='head'},open:ctx.open,
+      focus:id=>ctx.focus(id),onMacro:()=>{if(ctx.isolatedHands)ctx.crop='head'},open:ctx.open,bindRows:bindSkinFields,
       change:(fn,phase)=>ctx.edit(s=>{
         fn(s.look)
         ctx.stage.figure.surface.update(s.look)
