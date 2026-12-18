@@ -35,22 +35,53 @@ export function isDynamicFrame(frame){
 }
 
 export function updateBodyBounds(geometry,frame,editing=false){
-  geometry.computeBoundingBox()
-  if(editing||frame.preview||frame.blendPreview){
-    geometry.boundingBox.getBoundingSphere(geometry.boundingSphere??=new T.Sphere())
-  }else if(frame.routinePreview&&!geometry.morphAttributes.position){
-    // Keep the same tight picking sphere as computeBoundingSphere without
-    // its second bounding-box scan. Body positions are packed XYZ triples.
-    const sphere=geometry.boundingSphere??=new T.Sphere()
-    const {x,y,z}=geometry.boundingBox.getCenter(sphere.center)
-    const p=geometry.attributes.position.array
+  // This runs on every figure update over ~90k packed XYZ triples.
+  // Three's computeBoundingBox/computeBoundingSphere walk the attribute
+  // through getX/getY/getZ per vertex, and computeBoundingSphere scans
+  // the box a second time internally: three slow passes where the two
+  // tight loops below produce bit-identical box and sphere values
+  // (same centre and radius formulas; Math.min/max keep NaN positions
+  // propagating into the box exactly as Three's scan does). Morph,
+  // GL, interleaved or normalized attributes keep the Three path,
+  // which is the only one that interprets them correctly.
+  const attr=geometry.attributes?.position
+  if(!attr||attr.itemSize!==3||attr.normalized||attr.isGLBufferAttribute||
+     attr.isInterleavedBufferAttribute||!attr.array||attr.array.length<3||
+     geometry.morphAttributes?.position){
+    geometry.computeBoundingBox()
+    if(editing||frame?.preview||frame?.blendPreview){
+      geometry.boundingBox.getBoundingSphere(geometry.boundingSphere??=new T.Sphere())
+    }else geometry.computeBoundingSphere()
+    return
+  }
+  const p=attr.array
+  let minX=Infinity,minY=Infinity,minZ=Infinity
+  let maxX=-Infinity,maxY=-Infinity,maxZ=-Infinity
+  for(let i=0;i<p.length;i+=3){
+    const x=p[i],y=p[i+1],z=p[i+2]
+    minX=Math.min(minX,x);maxX=Math.max(maxX,x)
+    minY=Math.min(minY,y);maxY=Math.max(maxY,y)
+    minZ=Math.min(minZ,z);maxZ=Math.max(maxZ,z)
+  }
+  const box=geometry.boundingBox??=new T.Box3()
+  box.min.set(minX,minY,minZ)
+  box.max.set(maxX,maxY,maxZ)
+  const sphere=geometry.boundingSphere??=new T.Sphere()
+  const cx=(minX+maxX)*.5,cy=(minY+maxY)*.5,cz=(minZ+maxZ)*.5
+  sphere.center.set(cx,cy,cz)
+  if(editing||frame?.preview||frame?.blendPreview){
+    // The box sphere, as getBoundingSphere computes it.
+    const dx=maxX-minX,dy=maxY-minY,dz=maxZ-minZ
+    sphere.radius=Math.sqrt(dx*dx+dy*dy+dz*dz)*.5
+  }else{
+    // The tight picking sphere, as computeBoundingSphere computes it.
     let radius2=0
     for(let i=0;i<p.length;i+=3){
-      const dx=x-p[i],dy=y-p[i+1],dz=z-p[i+2]
+      const dx=cx-p[i],dy=cy-p[i+1],dz=cz-p[i+2]
       radius2=Math.max(radius2,dx*dx+dy*dy+dz*dz)
     }
     sphere.radius=Math.sqrt(radius2)
-  }else geometry.computeBoundingSphere()
+  }
 }
 
 export async function createFigure(body) {

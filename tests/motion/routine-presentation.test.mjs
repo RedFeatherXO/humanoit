@@ -64,3 +64,38 @@ test('the live body retains tight Three bounds and picking, the exact player ret
   geometry.dispose()
   reference.dispose()
 })
+
+test('body bounds match Three exactly at body size, morphs keep the Three path',()=>{
+  // Deterministic pseudo-random body-sized positions (synthetic fixture).
+  const n=90000,p=new Float32Array(n*3)
+  let s=42
+  const rnd=()=>(s=(s*1103515245+12345)&0x7fffffff)/0x7fffffff
+  for(let i=0;i<n;i++){p[i*3]=rnd()*.6-.3;p[i*3+1]=rnd()*1.75;p[i*3+2]=rnd()*.4-.2}
+  const geometry=new BufferGeometry()
+  geometry.setAttribute('position',new Float32BufferAttribute(p,3))
+  const reference=geometry.clone()
+  reference.computeBoundingBox()
+  reference.computeBoundingSphere()
+  for(const frame of [{},{routinePreview:true}]){
+    updateBodyBounds(geometry,frame)
+    assert.deepEqual(geometry.boundingBox,reference.boundingBox)
+    assert.deepEqual(geometry.boundingSphere,reference.boundingSphere)
+  }
+  updateBodyBounds(geometry,exact)
+  assert.deepEqual(geometry.boundingBox,reference.boundingBox)
+  assert.deepEqual(geometry.boundingSphere,reference.boundingBox.getBoundingSphere(new Sphere()))
+  updateBodyBounds(geometry,{},true)
+  assert.deepEqual(geometry.boundingSphere,reference.boundingBox.getBoundingSphere(new Sphere()))
+  // A morph target outside the base box must widen the bounds (Three path).
+  const morph=new Float32Array(p)
+  morph[0]=5
+  geometry.morphAttributes.position=[new Float32BufferAttribute(morph,3)]
+  reference.morphAttributes.position=[new Float32BufferAttribute(morph,3)]
+  reference.computeBoundingBox()
+  reference.computeBoundingSphere()
+  updateBodyBounds(geometry,{})
+  assert.deepEqual(geometry.boundingBox,reference.boundingBox)
+  assert.deepEqual(geometry.boundingSphere,reference.boundingSphere)
+  geometry.dispose()
+  reference.dispose()
+})
