@@ -87,7 +87,7 @@ const guideImages=new Map([
 // in this one file. Pin its exact bytes like the guide images above; a
 // rebuild needs a fresh review and a new pin, not a blanket exemption.
 const embeddedKernels=new Map([
-  ['src/body/kernels-wasm.js','c534bbd4a255a95329ef14da62967168f197c5b7770bf11f35519b49f31678af']
+  ['src/body/kernels-wasm.js','b712650e18e92e1dc77638fbd950c5b238d9a70245ecdfbebad0fe088243955c']
 ])
 const fragments=text=>text.match(/[A-Za-z0-9+/_-]{96,}/g)??[]
 const meshopt=new Set(['clusterizer','decoder','encoder','simplifier'].flatMap(part=>

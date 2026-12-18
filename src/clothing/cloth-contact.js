@@ -136,25 +136,28 @@ function treeFor(surface){
   // pattern body evaluate uses; a failed WASM load still throws hard
   // from kernels() instead of silently staying on JS.
   let refitBuf=null,wasmCurrent=false
+  function ensureRefitBuf(api){
+    if(refitBuf)return refitBuf
+    refitBuf={pp:api.alloc(p.length),lop:api.alloc(leafOffsets.length),
+      lsp:api.alloc(leafSpans.length),lnp:api.alloc(leafNodes.length),
+      lp:api.alloc(count),rp:api.alloc(count),bp:api.alloc(6*count),
+      op:api.alloc(order.length),ip:api.alloc(t.length),
+      outp:api.bvh_closest?api.alloc_f64(8):0,outView:null}
+    u32(refitBuf.lop,leafOffsets.length).set(leafOffsets)
+    u32(refitBuf.lsp,leafSpans.length).set(leafSpans)
+    u32(refitBuf.lnp,leafNodes.length).set(leafNodes)
+    // Int32 topology through a Uint32 view keeps the bit pattern.
+    u32(refitBuf.lp,count).set(left.subarray(0,count))
+    u32(refitBuf.rp,count).set(right.subarray(0,count))
+    u32(refitBuf.op,order.length).set(order)
+    u32(refitBuf.ip,t.length).set(t)
+    return refitBuf
+  }
   function refitWasm(){
     if(count<8192)return false
     const api=kernels()
     if(!api?.bvh_refit)return false
-    if(!refitBuf){
-      refitBuf={pp:api.alloc(p.length),lop:api.alloc(leafOffsets.length),
-        lsp:api.alloc(leafSpans.length),lnp:api.alloc(leafNodes.length),
-        lp:api.alloc(count),rp:api.alloc(count),bp:api.alloc(6*count),
-        op:api.alloc(order.length),ip:api.alloc(t.length),
-        outp:api.bvh_closest?api.alloc_f64(8):0,outView:null}
-      u32(refitBuf.lop,leafOffsets.length).set(leafOffsets)
-      u32(refitBuf.lsp,leafSpans.length).set(leafSpans)
-      u32(refitBuf.lnp,leafNodes.length).set(leafNodes)
-      // Int32 topology through a Uint32 view keeps the bit pattern.
-      u32(refitBuf.lp,count).set(left.subarray(0,count))
-      u32(refitBuf.rp,count).set(right.subarray(0,count))
-      u32(refitBuf.op,order.length).set(order)
-      u32(refitBuf.ip,t.length).set(t)
-    }
+    ensureRefitBuf(api)
     f32(refitBuf.pp,p.length).set(p)
     api.bvh_refit(refitBuf.pp,refitBuf.lop,refitBuf.lsp,refitBuf.lnp,
       refitBuf.lp,refitBuf.rp,refitBuf.bp,count,leafNodes.length)
@@ -214,6 +217,31 @@ function treeFor(surface){
       }
       p[k]=source[k];p[k+1]=source[k+1];p[k+2]=source[k+2]
       if(previous){previous[k]=source[k];previous[k+1]=source[k+1];previous[k+2]=source[k+2]}
+    }
+    if(previous&&x===Infinity&&wasmCurrent)return
+    // Local grip trees never reach the wide refit, so closest()/sweep()
+    // stayed on JS for every stitch. Scatter only the referenced
+    // offsets into the resident WASM positions (the loop above already
+    // touched exactly those), refit the small tree there and copy its
+    // bounds back; queries then run in WASM like on the wide skin tree.
+    // Unreferenced WASM positions stay stale but no leaf or face of
+    // this tree reads them. Small trees and the time until the kernels
+    // load keep the JS region refit below.
+    if(count>=512){
+      const api=kernels()
+      if(api?.bvh_refit){
+        ensureRefitBuf(api)
+        const wp=f32(refitBuf.pp,p.length)
+        for(let j=0;j<offsets.length;j++){
+          const k=offsets[j]
+          wp[k]=source[k];wp[k+1]=source[k+1];wp[k+2]=source[k+2]
+        }
+        api.bvh_refit(refitBuf.pp,refitBuf.lop,refitBuf.lsp,refitBuf.lnp,
+          refitBuf.lp,refitBuf.rp,refitBuf.bp,count,leafNodes.length)
+        bounds.set(f32(refitBuf.bp,6*count))
+        wasmCurrent=!!api.bvh_closest
+        return
+      }
     }
     if(previous&&x===Infinity)return
     if(previous&&X-x<.5&&Y-y<.5&&Z-z<.5){wasmCurrent=false;return refitRegion(0,x,y,z,X,Y,Z)}
@@ -313,6 +341,23 @@ function treeFor(surface){
   // face stops the motion even if the endpoint has already passed right
   // through a thin limb. Ignore exits through the stitch's own support.
   function sweep(x,y,z,dx,dy,dz,margin,supportNormal){
+    // Rust/WASM bvh_sweep (rust-kernels): identical pruning, f64 face
+    // math and early exit to the JS loop below, on the positions and
+    // bounds the last WASM refit left resident. Frames refitted only
+    // in JS (small patch, small tree, kernels still loading) keep JS.
+    if(wasmCurrent){
+      const api=kernels(),buf=refitBuf
+      if(api?.bvh_sweep){
+        const travel=api.bvh_sweep(buf.pp,buf.bp,buf.lp,buf.rp,buf.op,buf.ip,
+          x,y,z,dx,dy,dz,margin,
+          supportNormal?supportNormal.x:0,supportNormal?supportNormal.y:0,
+          supportNormal?supportNormal.z:0,supportNormal?1:0,buf.outp)
+        if(!buf.outView||buf.outView.buffer!==api.memory.buffer)
+          buf.outView=new Float64Array(api.memory.buffer,buf.outp,8)
+        tree.slide=buf.outView[0]
+        return travel
+      }
+    }
     tree.slide=0
     const x0=x+min(0,dx),x1=x+max(0,dx),y0=y+min(0,dy),y1=y+max(0,dy),z0=z+min(0,dz),z1=z+max(0,dz)
     let top=1,travel=1
@@ -378,7 +423,21 @@ function treeFor(surface){
     }
     return travel
   }
-  tree={refit,refitFrom,closest,sweep,positions:p,triangles:t,count:t.length}
+  // One full upload for a freshly built local tree, so its first
+  // resolveClearance already queries in WASM; later frames scatter
+  // only the referenced offsets through refitFrom().
+  function syncWasm(){
+    if(count<512)return
+    const api=kernels()
+    if(!api?.bvh_refit)return
+    ensureRefitBuf(api)
+    f32(refitBuf.pp,p.length).set(p)
+    api.bvh_refit(refitBuf.pp,refitBuf.lop,refitBuf.lsp,refitBuf.lnp,
+      refitBuf.lp,refitBuf.rp,refitBuf.bp,count,leafNodes.length)
+    bounds.set(f32(refitBuf.bp,6*count))
+    wasmCurrent=!!api.bvh_closest
+  }
+  tree={refit,refitFrom,closest,sweep,syncWasm,positions:p,triangles:t,count:t.length}
   trees.set(surface,tree)
   return tree
 }
@@ -483,7 +542,7 @@ export function gripCollider(body,frame,box,owner=body){
     planeLists:planeLists.map(list=>Uint32Array.from(list)),
     localOffsets:Uint32Array.from(localList),
     index:t,positions:p.slice(),indices:Uint32Array.from(ids),skin:true}
-  if(ids.length)mesh.tree=treeFor(mesh)
+  if(ids.length){mesh.tree=treeFor(mesh);mesh.tree.syncWasm()}
   localSkins.set(owner,mesh)
   return mesh.tree
 }

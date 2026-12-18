@@ -413,3 +413,86 @@ pub extern "C" fn expand_gather(src:*const f32,map:*const u32,out:*mut f32,n:usi
         }
     }
 }
+
+// BVH sweep query of cloth contact (src/clothing/cloth-contact.js
+// sweep()): same segment-AABB plus slab pruning, same f64 face math
+// and same early travel<=0 exit as the JS loop, so travel and slide
+// are identical. Positions/bounds/topology already live in WASM
+// memory from bvh_refit, so a query copies nothing but the slide.
+// Returns travel; out[0] = slide. has_support=0 ignores sn*.
+#[no_mangle]
+pub extern "C" fn bvh_sweep(pos:*const f32,bounds:*const f32,left:*const i32,right:*const i32,order:*const u32,indices:*const u32,x:f64,y:f64,z:f64,dx:f64,dy:f64,dz:f64,margin:f64,snx:f64,sny:f64,snz:f64,has_support:u32,out:*mut f64)->f64{
+    unsafe{
+        let (x0,x1)=(x+0.0f64.min(dx),x+0.0f64.max(dx));
+        let (y0,y1)=(y+0.0f64.min(dy),y+0.0f64.max(dy));
+        let (z0,z1)=(z+0.0f64.min(dz),z+0.0f64.max(dz));
+        let mut slide=0.0f64;
+        let mut travel=1.0f64;
+        let mut stack=[0usize;128];
+        let mut top=1usize;
+        stack[0]=0;
+        let idx=if dx!=0.0{1.0/dx}else{0.0};
+        let idy=if dy!=0.0{1.0/dy}else{0.0};
+        let idz=if dz!=0.0{1.0/dz}else{0.0};
+        let slab=(dx!=0.0) as u32+(dy!=0.0) as u32+(dz!=0.0) as u32>1;
+        while top>0{
+            top-=1;
+            let node=stack[top];
+            let off=6*node;
+            let (bx0,by0,bz0)=(*bounds.add(off) as f64,*bounds.add(off+1) as f64,*bounds.add(off+2) as f64);
+            let (bx1,by1,bz1)=(*bounds.add(off+3) as f64,*bounds.add(off+4) as f64,*bounds.add(off+5) as f64);
+            if x1<bx0||y1<by0||z1<bz0||x0>bx1||y0>by1||z0>bz1{continue}
+            if slab{
+                let (mut tmin,mut tmax)=(0.0f64,1.0f64);
+                if dx!=0.0{let (mut ta,mut tb)=((bx0-x)*idx,(bx1-x)*idx);
+                    if ta>tb{let t=ta;ta=tb;tb=t}
+                    if ta>tmin{tmin=ta} if tb<tmax{tmax=tb}}
+                else if x<bx0||x>bx1{continue}
+                if dy!=0.0{let (mut ta,mut tb)=((by0-y)*idy,(by1-y)*idy);
+                    if ta>tb{let t=ta;ta=tb;tb=t}
+                    if ta>tmin{tmin=ta} if tb<tmax{tmax=tb}}
+                else if y<by0||y>by1{continue}
+                if dz!=0.0{let (mut ta,mut tb)=((bz0-z)*idz,(bz1-z)*idz);
+                    if ta>tb{let t=ta;ta=tb;tb=t}
+                    if ta>tmin{tmin=ta} if tb<tmax{tmax=tb}}
+                else if z<bz0||z>bz1{continue}
+                if tmin>tmax+1e-9{continue}
+            }
+            let a=*left.add(node);
+            let b=*right.add(node);
+            if a>0{stack[top]=a as usize;top+=1;stack[top]=b as usize;top+=1;continue}
+            let mut i=-a;
+            while i<b{
+                let f=*order.add(i as usize) as usize;
+                i+=1;
+                let (j,k,l)=(3**indices.add(f) as usize,3**indices.add(f+1) as usize,3**indices.add(f+2) as usize);
+                let (bx,by,bz)=(*pos.add(k) as f64-*pos.add(j) as f64,*pos.add(k+1) as f64-*pos.add(j+1) as f64,*pos.add(k+2) as f64-*pos.add(j+2) as f64);
+                let (cx,cy,cz)=(*pos.add(l) as f64-*pos.add(j) as f64,*pos.add(l+1) as f64-*pos.add(j+1) as f64,*pos.add(l+2) as f64-*pos.add(j+2) as f64);
+                let (nx,ny,nz)=(by*cz-bz*cy,bz*cx-bx*cz,bx*cy-by*cx);
+                let inward=-(nx*dx+ny*dy+nz*dz);
+                if inward<=1e-15{continue}
+                let (rx,ry,rz)=(x-*pos.add(j) as f64,y-*pos.add(j+1) as f64,z-*pos.add(j+2) as f64);
+                let plane=rx*nx+ry*ny+rz*nz;
+                if plane<0.0||plane>inward{continue}
+                let u=rx*(dy*cz-dz*cy)+ry*(dz*cx-dx*cz)+rz*(dx*cy-dy*cx);
+                if u<0.0||u>inward{continue}
+                let v=dx*(ry*bz-rz*by)+dy*(rz*bx-rx*bz)+dz*(rx*by-ry*bx);
+                if v<0.0||u+v>inward{continue}
+                let length=(nx*nx+ny*ny+nz*nz).sqrt();
+                if has_support!=0{
+                    let along=nx*snx+ny*sny+nz*snz;
+                    if along>0.75*length{
+                        let s=(inward-plane+margin*length)/along;
+                        if s>slide{slide=s}
+                        continue;
+                    }
+                }
+                let t=(plane-margin*length)/inward;
+                if t<travel{travel=t}
+                if travel<=0.0{*out=slide;return 0.0}
+            }
+        }
+        *out=slide;
+        travel
+    }
+}
