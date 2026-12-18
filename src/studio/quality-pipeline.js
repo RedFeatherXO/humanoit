@@ -1,5 +1,5 @@
 import {glassesPass} from '../clothing/night/glasses-pass.js'
-import {frameBudget} from './frame-budget.js'
+import {frameBudget,previewScale} from './frame-budget.js'
 import * as T from 'three'
 import {vertexShader,glareShader,compositeShader,resolveShader} from './quality-glsl.js'
 import {currentQuality,renderDimensions} from './quality.js'
@@ -150,16 +150,7 @@ export function qualityPipeline(renderer){
   function renderScene(scene,camera,orbit,look,still,pressure,output){
     const profile=currentQuality(look?.quality)
     const canvas=renderer.domElement
-    // Even area ratios between steps (~0.55-0.65x pixels each) so every
-    // pressure change buys a similar frame-time factor; the old
-    // .5->.25 jump quartered pixels in one visible pop.
-    const desired=camera.userData.dragging?.3:pressure===4?.3:pressure===3?.45:pressure===2?.6:pressure===1?.75:1
-    // The 1/pixelRatio floor keeps mild reductions at CSS resolution, but
-    // it must not cancel severe ones: at pixelRatio 1 it pinned scale to
-    // 1, so pressure 3/4 and dragging never reduced the frame at all and
-    // every panel click paid a full-resolution render on slow devices.
-    const floor=pressure>=3||camera.userData.dragging?0:Math.min(1,1/renderer.getPixelRatio())
-    const scale=stats.scale=Math.max(desired,floor)
+    const scale=stats.scale=previewScale(pressure,camera.userData.dragging,renderer.getPixelRatio())
     camera.userData.previewScale=scale
     if(scale<1&&evict){clearTimeout(evict);evict=0}
     if(scale===1&&!evict&&(fast[0].width>1||display.width>1))evict=setTimeout(trim,12000)

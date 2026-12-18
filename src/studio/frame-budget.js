@@ -43,6 +43,21 @@ export function pressureController(){
   }
 }
 
+// Render scale for a pressure level. Even area ratios between steps
+// (~0.55-0.65x pixels each) so every pressure change buys a similar
+// frame-time factor; the old .5->.25 jump quartered pixels in one
+// visible pop. Mild reductions keep at least CSS resolution on HiDPI
+// displays, but that floor must not cancel them outright: at pixel
+// ratio 1 it pinned pressure 1/2 to scale 1, so the reduced starting
+// pressure never reduced the first frame and a slow device paid a
+// full-resolution render (seconds on a software rasterizer) before
+// the controller could learn anything.
+export function previewScale(pressure,dragging,pixelRatio){
+  const desired=dragging?.3:pressure===4?.3:pressure===3?.45:pressure===2?.6:pressure===1?.75:1
+  const floor=pressure>=3||dragging||pixelRatio<=1?0:Math.min(1,1/pixelRatio)
+  return Math.max(desired,floor)
+}
+
 export function frameBudget(renderer,stats){
   const gl=renderer.getContext(),ext=gl.getExtension('EXT_disjoint_timer_query_webgl2')
   const controller=pressureController(),pool=[],pending=[]

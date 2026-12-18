@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import {PlaneGeometry} from 'three'
 import {buildPatches} from '../../src/clothing/preview-patches.js'
 import {choosePatch} from '../../src/clothing/preview-geometry.js'
-import {frameBudget,pressureController} from '../../src/studio/frame-budget.js'
+import {frameBudget,pressureController,previewScale} from '../../src/studio/frame-budget.js'
 import {tearMip} from '../../src/clothing/tear-mip.js'
 import {spanBudget,strandScale,sameScale,movingBudget} from '../../src/hair-studio/strand-budget.js'
 import {envelope} from '../../src/motion/preview-bounds.js'
@@ -262,6 +262,23 @@ test('camera-only indices are restored after each group and never used for shado
   detail.dispose()
   assert.equal(detail.stats.bytes,0)
   assert.ok(worker.closed)
+})
+
+test('mild pressure actually reduces the frame at pixel ratio 1',()=>{
+  // The CSS-resolution floor exists for HiDPI displays. At pixel
+  // ratio 1 it used to pin pressure 1/2 to scale 1, so the reduced
+  // starting pressure paid a full-resolution first frame.
+  assert.equal(previewScale(0,false,1),1)
+  assert.equal(previewScale(1,false,1),.75)
+  assert.equal(previewScale(2,false,1),.6)
+  assert.equal(previewScale(3,false,1),.45)
+  assert.equal(previewScale(4,false,1),.3)
+  assert.equal(previewScale(0,true,1),.3)
+  // HiDPI keeps mild reductions at CSS resolution, severe ones go below.
+  assert.equal(previewScale(1,false,1.5),.75)
+  assert.equal(previewScale(2,false,1.5),1/1.5)
+  assert.equal(previewScale(3,false,1.5),.45)
+  assert.equal(previewScale(4,false,2),.3)
 })
 
 test('ordinary 10ms frames earn full quality back',()=>{
