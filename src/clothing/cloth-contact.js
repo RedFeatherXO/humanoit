@@ -109,7 +109,7 @@ function treeFor(surface){
   // Until the kernels finish loading the JS loop runs, the same
   // pattern body evaluate uses; a failed WASM load still throws hard
   // from kernels() instead of silently staying on JS.
-  let refitBuf=null
+  let refitBuf=null,wasmCurrent=false
   function refitWasm(){
     if(count<8192)return false
     const api=kernels()
@@ -117,18 +117,25 @@ function treeFor(surface){
     if(!refitBuf){
       refitBuf={pp:api.alloc(p.length),lop:api.alloc(leafOffsets.length),
         lsp:api.alloc(leafSpans.length),lnp:api.alloc(leafNodes.length),
-        lp:api.alloc(count),rp:api.alloc(count),bp:api.alloc(6*count)}
+        lp:api.alloc(count),rp:api.alloc(count),bp:api.alloc(6*count),
+        op:api.alloc(order.length),ip:api.alloc(t.length),
+        outp:api.bvh_closest?api.alloc_f64(8):0,outView:null}
       u32(refitBuf.lop,leafOffsets.length).set(leafOffsets)
       u32(refitBuf.lsp,leafSpans.length).set(leafSpans)
       u32(refitBuf.lnp,leafNodes.length).set(leafNodes)
       // Int32 topology through a Uint32 view keeps the bit pattern.
       u32(refitBuf.lp,count).set(left.subarray(0,count))
       u32(refitBuf.rp,count).set(right.subarray(0,count))
+      u32(refitBuf.op,order.length).set(order)
+      u32(refitBuf.ip,t.length).set(t)
     }
     f32(refitBuf.pp,p.length).set(p)
     api.bvh_refit(refitBuf.pp,refitBuf.lop,refitBuf.lsp,refitBuf.lnp,
       refitBuf.lp,refitBuf.rp,refitBuf.bp,count,leafNodes.length)
     bounds.set(f32(refitBuf.bp,6*count))
+    // Positions and bounds in WASM memory now match this frame, so
+    // closest() can run there too until a JS region refit moves on.
+    wasmCurrent=!!api.bvh_closest
     return true
   }
   function refit(){
@@ -151,10 +158,11 @@ function treeFor(surface){
       if(wide)previous.set(p)
       else{
         if(x===Infinity)return
-        if(X-x<.5&&Y-y<.5&&Z-z<.5)return refitRegion(0,x,y,z,X,Y,Z)
+        if(X-x<.5&&Y-y<.5&&Z-z<.5){wasmCurrent=false;return refitRegion(0,x,y,z,X,Y,Z)}
       }
     }
     if(refitWasm())return
+    wasmCurrent=false
     for(let node=count-1;node>=0;node--){
       const a=left[node],b=right[node]
       if(a<=0)fitLeaf(node)
@@ -170,6 +178,25 @@ function treeFor(surface){
   }
   // Barycentric closest point, including the three edge and corner regions.
   function closest(x,y,z,limit,exclude){
+    // Rust/WASM bvh_closest (rust-kernels): identical traversal, f64
+    // arithmetic and shared-edge tie-breaking to the JS loop below, on
+    // the positions/bounds the last wide refit left in WASM memory.
+    // Excluded-vertex queries and frames refitted only in JS (small
+    // patch, small tree, kernels still loading) stay on the JS loop.
+    if(wasmCurrent&&!exclude){
+      const api=kernels(),buf=refitBuf
+      const face=api.bvh_closest(buf.pp,buf.bp,buf.lp,buf.rp,buf.op,buf.ip,
+        x,y,z,limit,buf.outp)
+      tree.face=face
+      if(face===-1)return false
+      if(!buf.outView||buf.outView.buffer!==api.memory.buffer)
+        buf.outView=new Float64Array(api.memory.buffer,buf.outp,8)
+      const o=buf.outView
+      tree.u=o[0];tree.v=o[1]
+      tree.nx=o[2];tree.ny=o[3];tree.nz=o[4]
+      tree.dx=o[5];tree.dy=o[6];tree.dz=o[7]
+      return true
+    }
     let best=limit*limit,top=1
     stack[0]=0;distances[0]=distance(0,x,y,z)
     tree.face=-1

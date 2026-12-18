@@ -271,3 +271,96 @@ pub extern "C" fn bvh_refit(pos:*const f32,leaf_offsets:*const u32,leaf_spans:*c
         }
     }
 }
+
+// BVH closest-point query of cloth contact (src/clothing/cloth-contact.js
+// closest()): same traversal order, same f64 barycentric arithmetic and
+// same shared-edge tie-breaking as the JS loop, so face/u/v/normal/delta
+// are identical. Positions/bounds/topology already live in WASM memory
+// from bvh_refit, so a query copies nothing but the 8-f64 result.
+// Returns the face offset (3*triangle) or -1; out = u,v,nx,ny,nz,dx,dy,dz.
+#[no_mangle]
+pub extern "C" fn alloc_f64(n:usize)->*mut f64{
+    let mut v=Vec::<f64>::with_capacity(n);
+    let p=v.as_mut_ptr(); std::mem::forget(v); p
+}
+#[no_mangle]
+pub extern "C" fn bvh_closest(pos:*const f32,bounds:*const f32,left:*const i32,right:*const i32,order:*const u32,indices:*const u32,x:f64,y:f64,z:f64,limit:f64,out:*mut f64)->i32{
+    unsafe{
+        let dist=|node:usize|->f64{
+            let i=node*6;
+            let u=(0.0f64).max(*bounds.add(i) as f64-x).max(x-*bounds.add(i+3) as f64);
+            let v=(0.0f64).max(*bounds.add(i+1) as f64-y).max(y-*bounds.add(i+4) as f64);
+            let w=(0.0f64).max(*bounds.add(i+2) as f64-z).max(z-*bounds.add(i+5) as f64);
+            u*u+v*v+w*w
+        };
+        let mut best=limit*limit;
+        let mut face=-1i32;
+        let mut stack=[0usize;128];
+        let mut distances=[0.0f64;128];
+        let mut top=1usize;
+        stack[0]=0; distances[0]=dist(0);
+        'search:while top>0{
+            top-=1;
+            let mut node=stack[top];
+            if distances[top]>=best{continue}
+            let mut a=*left.add(node);
+            let mut b=*right.add(node);
+            while a>0{
+                let (da,db)=(dist(a as usize),dist(b as usize));
+                if da<db{
+                    if da>=best{continue 'search}
+                    if db<best{stack[top]=b as usize;distances[top]=db;top+=1}
+                    node=a as usize;
+                }else{
+                    if db>=best{continue 'search}
+                    if da<best{stack[top]=a as usize;distances[top]=da;top+=1}
+                    node=b as usize;
+                }
+                a=*left.add(node); b=*right.add(node);
+            }
+            let mut i=-a;
+            while i<b{
+                let f=*order.add(i as usize) as usize;
+                i+=1;
+                let (j,k,l)=(3**indices.add(f) as usize,3**indices.add(f+1) as usize,3**indices.add(f+2) as usize);
+                let (ax,ay,az)=(*pos.add(j) as f64,*pos.add(j+1) as f64,*pos.add(j+2) as f64);
+                let (bx,by,bz)=(*pos.add(k) as f64-ax,*pos.add(k+1) as f64-ay,*pos.add(k+2) as f64-az);
+                let (cx,cy,cz)=(*pos.add(l) as f64-ax,*pos.add(l+1) as f64-ay,*pos.add(l+2) as f64-az);
+                let (rx,ry,rz)=(x-ax,y-ay,z-az);
+                let d1=bx*rx+by*ry+bz*rz;
+                let d2=cx*rx+cy*ry+cz*rz;
+                let bb=bx*bx+by*by+bz*bz;
+                let bc=bx*cx+by*cy+bz*cz;
+                let cc=cx*cx+cy*cy+cz*cz;
+                let (d3,d4,d5,d6)=(d1-bb,d2-bc,d1-bc,d2-cc);
+                let (aa,bb2,cc2)=(d3*d6-d5*d4,d5*d2-d1*d6,d1*d4-d3*d2);
+                let (u,v)=
+                    if d1<=0.0&&d2<=0.0{(0.0,0.0)}
+                    else if d3>=0.0&&d4<=d3{(1.0,0.0)}
+                    else if d6>=0.0&&d5<=d6{(0.0,1.0)}
+                    else if cc2<=0.0&&d1>=0.0&&d3<=0.0{(d1/if bb==0.0{1.0}else{bb},0.0)}
+                    else if bb2<=0.0&&d2>=0.0&&d6<=0.0{(0.0,d2/if cc==0.0{1.0}else{cc})}
+                    else if aa<=0.0&&d4>=d3&&d5>=d6{
+                        let den=(d4-d3)+(d5-d6);
+                        let v=(d4-d3)/if den==0.0{1.0}else{den};
+                        (1.0-v,v)
+                    }else{
+                        let s=aa+bb2+cc2;
+                        let inv=1.0/if s==0.0{1.0}else{s};
+                        (bb2*inv,cc2*inv)
+                    };
+                let (dx,dy,dz)=(rx-bx*u-cx*v,ry-by*u-cy*v,rz-bz*u-cz*v);
+                let dd=dx*dx+dy*dy+dz*dz;
+                if dd>=best{continue}
+                let (nx,ny,nz)=(by*cz-bz*cy,bz*cx-bx*cz,bx*cy-by*cx);
+                let len=(nx*nx+ny*ny+nz*nz).sqrt();
+                if len<1e-14{continue}
+                best=dd; face=f as i32;
+                *out.add(0)=u; *out.add(1)=v;
+                *out.add(2)=nx/len; *out.add(3)=ny/len; *out.add(4)=nz/len;
+                *out.add(5)=dx; *out.add(6)=dy; *out.add(7)=dz;
+            }
+        }
+        face
+    }
+}
