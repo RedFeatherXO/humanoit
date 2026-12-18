@@ -18,6 +18,16 @@ function expand(src, indices, out, scale = 1, dy = 0) {
     out[i + 2] = src[k + 2] * scale
   }
 }
+// Same gather with indices pre-multiplied by 3 (static baseIndex),
+// for the restPositions expand on every shape change.
+function expand3(src, indices3, out, scale, dy) {
+  for (let j = 0, i = 0; j < indices3.length; j++, i += 3) {
+    const k = indices3[j]
+    out[i] = src[k] * scale
+    out[i + 1] = src[k + 1] * scale + dy
+    out[i + 2] = src[k + 2] * scale
+  }
+}
 function normals(v, tri, n) {
   n.fill(0)
   for (let i = 0; i < tri.length; i += 3) {
@@ -50,13 +60,35 @@ function normals(v, tri, n) {
     n[i + 2] *= k
   }
 }
-function bounds(v, crownOnly = false, base = v) {
+// Floor (min y) over all welded vertices, run on every posed
+// evaluate for the ground offset. Min-only: the old bounds() also
+// tracked max y here even though only [0] was used. A Rust/WASM
+// version of this scan plus the rest expand below was measured
+// slower than JS (copy-in/out of ~74k vertices dominates: 0.65ms
+// vs 0.31ms synthetic in Node), so this stays JS, just leaner.
+function floorY(v) {
+  let min = Infinity
+  for (let i = 1; i < v.length; i += 3) {
+    const y = v[i]
+    if (y < min) min = y
+  }
+  return min
+}
+// Floor plus crown (max y where the base mesh is above 155cm, so a
+// raised hand does not count) for the height scale on shape change.
+// crown holds the precomputed y offsets of those base vertices
+// (~10k of ~74k), so the crown max no longer scans every vertex
+// against base.
+function floorCrown(v, crown) {
   let min = Infinity,
     max = -Infinity
   for (let i = 1; i < v.length; i += 3) {
     const y = v[i]
     if (y < min) min = y
-    if (y > max && (!crownOnly || base[i] > 155)) max = y
+  }
+  for (let j = 0; j < crown.length; j++) {
+    const y = v[crown[j]]
+    if (y > max) max = y
   }
   return [min, max]
 }
@@ -119,6 +151,10 @@ function createBody(data) {
   const rigControls = describeRig(data)
   const sole = []
   for (let i = 0; i < base.length; i += 3) if (base[i + 1] < 2) sole.push(i)
+  const crownList = []
+  for (let i = 1; i < base.length; i += 3) if (base[i] > 155) crownList.push(i)
+  const crown = Uint32Array.from(crownList)
+  const baseIndex3 = Uint32Array.from(baseIndex, (i) => 3 * i)
   const state = createRig(data)
   const { alignLips, fair } = makeFairing(data, weldedIndices)
   const m = resultBuffers(vertexCount)
@@ -194,7 +230,7 @@ function createBody(data) {
     p.set(m.parameters.subarray(130), 130)
     state.state(p, state.rest)
     state.skin(state.rest, shape, rest)
-    expand(rest, baseIndex, m.restPositions, 0.01)
+    expand3(rest, baseIndex3, m.restPositions, 0.01, 0)
     storeState(state.rest, m.restJoints, m.restRotations, m.restScales, 0.01, 0)
     state.state(m.parameters, state.posed, correctives)
     state.skin(state.posed, shape, v, correctives)
@@ -225,10 +261,10 @@ function createBody(data) {
       state.state(p, state.rest, correctives, headScale)
       state.skin(state.rest, shape, rest, correctives)
       fair(rest, p)
-      const box = bounds(rest, true, base)
+      const box = floorCrown(rest, crown)
       floor = box[0]
       scale = (u.height * 0.01) / (box[1] - floor)
-      expand(rest, baseIndex, m.restPositions, scale, -floor * scale)
+      expand3(rest, baseIndex3, m.restPositions, scale, -floor * scale)
       storeState(state.rest, m.restJoints, m.restRotations, m.restScales, scale, -floor * scale)
       cache = key
     }
@@ -279,7 +315,7 @@ function createBody(data) {
     state.state(m.parameters, state.posed, refine, headScale, angles, m.poseEuler)
     state.skin(state.posed, shape, v, refine)
     if (!posePreview) fair(v, m.parameters)
-    const dy = -bounds(v)[0] * scale
+    const dy = -floorY(v) * scale
     if (moved) translatePose(data, { ...state.posed, positions: v, skin: data }, translations, scale)
     return finish(v, state.posed, scale, dy, computeNormals)
   }
