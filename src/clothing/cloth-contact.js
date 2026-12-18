@@ -1,6 +1,7 @@
 // Refittable triangle tree. Build in the posed frame, keep source indices and
 // draw order intact. Shared by body contact and lower layers.
 import {kernels,f32,u32} from '../body/kernels.js'
+import {positionsVersion} from '../body/frame-version.js'
 const {min,max,sqrt}=Math
 const trees=new WeakMap()
 
@@ -392,12 +393,21 @@ export function bodyColliders(body,frame){
   const r=frame?.refinement
   const positions=r?.positions??frame?.positions,indices=r?.triangles??body?.triangles
   if(!positions||!indices?.length)return []
+  // Once per posed frame is enough: when the positions buffer carries
+  // a pose version (body/frame-version.js) and the tree was already
+  // refitted at that version, repeat lookups from other garments skip
+  // the unchanged-vertex scan in refit(). Refinement patches and
+  // unregistered buffers keep the scan, which detects any rewrite.
+  const version=r?undefined:positionsVersion(positions)
   let mesh=skinCache.get(body)
   if(!mesh||mesh.positions!==positions||mesh.indices!==indices){
-    mesh={positions,indices,skin:true}
+    mesh={positions,indices,skin:true,version}
     mesh.tree=treeFor(mesh)
     skinCache.set(body,mesh)
-  }else mesh.tree.refit()
+  }else if(version===undefined||mesh.version!==version){
+    mesh.tree.refit()
+    mesh.version=version
+  }
   return [mesh]
 }
 
@@ -428,7 +438,11 @@ export function gripCollider(body,frame,box,owner=body){
   if(!t?.length)return
   const shared=skinCache.get(body)
   if(shared?.indices===t&&shared.positions===p){
-    shared.tree.refit()
+    const version=frame.refinement?undefined:positionsVersion(p)
+    if(version===undefined||shared.version!==version){
+      shared.tree.refit()
+      shared.version=version
+    }
     return shared.tree
   }
   const last=localSkins.get(owner)

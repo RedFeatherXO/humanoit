@@ -8,6 +8,7 @@ import { makeLandmarks, makeRegions } from './regions.js'
 import { configure, normalized } from './parameters.js'
 import { sculpt } from './shape.js'
 import { kernels, f32, u32 } from './kernels.js'
+import { bumpPositionsVersion } from './frame-version.js'
 export { controls, defaults, presets, poses } from './parameters.js'
 
 function expand(src, indices, out, scale = 1, dy = 0) {
@@ -243,6 +244,9 @@ function createBody(data) {
       }
     }
     storeState(rig, m.joints, m.rotations, m.scales, scale, dy)
+    // m.positions was just rewritten in place; let repeat collider
+    // lookups in this posed frame skip their unchanged-vertex scan.
+    bumpPositionsVersion(m.positions)
     return m
   }
   function evaluateRaw(

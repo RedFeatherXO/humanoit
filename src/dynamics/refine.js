@@ -1,6 +1,7 @@
 // Pressure patches use two subdivision passes, the toe preview one.
 // The fitted vertices remain a prefix so rig and control IDs stay stable.
 import {normals} from '../math/mesh.js'
+import {bumpPositionsVersion} from '../body/frame-version.js'
 
 const pairKey=(a,b)=>a<b?a*4294967296+b:b*4294967296+a
 
@@ -155,6 +156,7 @@ export function refreshContactNormals(frame,body,mask){
 export function finishPatch(patch,frame,body,mask){
   const {positions,normals:shades}=patch
   frame.positions.set(positions.subarray(0,frame.positions.length))
+  bumpPositionsVersion(frame.positions)
   normals(positions,normalFaces(patch),shades)
   // The coarse side of the transition must retain its original smooth
   // normals. Otherwise a moving patch creates a visible shading boundary.

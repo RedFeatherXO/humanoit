@@ -7,6 +7,7 @@ import {nightDesigns} from '../clothing/night.js'
 import {bindTears} from '../clothing/tear-render.js'
 import {damageRun} from '../clothing/knit-damage.js'
 import {createPatch} from '../dynamics/refine.js'
+import {bumpPositionsVersion} from '../body/frame-version.js'
 
 const byteChannels=['contact','supportA','supportB','fan','layerShadow']
 
@@ -130,6 +131,7 @@ export function openPreview(body,model,items,client,info,first,prepareOrder){
       frame.refinement.normals.set(normal)
     }
     frame.positions.set(positions[0].subarray(0,frame.positions.length))
+    bumpPositionsVersion(frame.positions)
     frame.normals.set(normal.subarray(0,frame.normals.length))
     head=head===heads[0]?heads[1]:heads[0]
     frame.head=frame.rest.head=head
