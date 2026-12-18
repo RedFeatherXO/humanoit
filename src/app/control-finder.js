@@ -23,6 +23,8 @@ function reveal(ctx,{tab,sub,id,region}){
   if(region==='breasts'||group==='Upper Torso')ctx.breastTab=region?'shape':'measure'
   // Rebuild once, clearing the tool filter without reframing the camera.
   ctx.switchTab(tab,true,sub)
+  // Collapsed groups build lazily (ui.js section); reveal needs the row.
+  for(const g of editor.querySelectorAll('details[data-lazy]'))g.buildLazy?.()
   const scope=region?$('.torso-controls[data-region="'+region+'"]',editor):editor
   const row=scope&&$('.param[data-control="'+id+'"]',scope)
   if(!row)return ctx.notify('This control is unavailable on the current model.')

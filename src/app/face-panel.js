@@ -60,7 +60,7 @@ export function headPanel(ctx){
   const all={...head.presets,...head.nativePresets}
   if(ctx.s.head.preset?.startsWith('dna:'))all[ctx.s.head.preset]={label:ctx.s.attachments.face?.name||'Imported identity'}
   const grouped=(list,fn,limit=2)=>Object.entries(groupBy(list)).map(([group,controls],i)=>
-    section(ctx,group,controls.map(fn),i<limit))
+    section(ctx,group,()=>controls.map(fn),i<limit))
   if(ctx.sub==='Shape'||ctx.sub==='Precision'){
     const balance=ctx.balance??=faceBalance({
       rig:head,data:ctx.body,current:()=>ctx.s.head,
@@ -140,7 +140,7 @@ export function headPanel(ctx){
       button('Eye shape and lids',()=>ctx.switchTab('Eyes',false,'Shape'),'Focus','secondary fill'),
       button('Gaze and blinks',()=>ctx.switchTab('Eyes',false,'Motion'),'Eye','secondary fill')]))
     for(const key of ['Upper jaw','Lower jaw']){
-      panel.append(section(ctx,key,[button('Edit each side',()=>selectPrecision(ctx,key),'SlidersHorizontal','secondary fill'),...pairedRows(anatomy[key])],false))
+      panel.append(section(ctx,key,()=>[button('Edit each side',()=>selectPrecision(ctx,key),'SlidersHorizontal','secondary fill'),...pairedRows(anatomy[key])],false))
     }
     const region=ctx.reliefRegion||head.gizmos[0].id
     if(head.reliefCount)panel.append(section(ctx,'Surface relief',[

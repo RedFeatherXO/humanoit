@@ -44,10 +44,10 @@ export function handle(root,panel,left,scope=''){
 // Filter the actual bound fields. Keep their values and restore the open
 // sections when the query clears, even after an edit rebuilds the tool panel.
 export function filterFields(ctx,fields,keep){
-  const groups=[...fields.querySelectorAll('details')]
-  const rows=[...fields.querySelectorAll('.param,.axes,.sk-row,.read-row,.color-row')]
+  let groups=[...fields.querySelectorAll('details')]
+  let rows=[...fields.querySelectorAll('.param,.axes,.sk-row,.read-row,.color-row')]
   if(!keep)ctx.fieldQuery=''
-  if(rows.length<5)return
+  if(rows.length<5&&!fields.querySelector('details[data-lazy]'))return
   const input=attr(h('input'),{type:'search',placeholder:'Filter controls','aria-label':'Filter controls'})
   const empty=div('hint pad','No matching controls')
   fields.append(empty)
@@ -55,6 +55,14 @@ export function filterFields(ctx,fields,keep){
   function filter(){
     ctx.fieldQuery=input.value
     const query=input.value.trim().toLowerCase()
+    // Lazy sections (ui.js section) build their rows on first open;
+    // a search must see every control, so build them all first.
+    if(query&&fields.querySelector('details[data-lazy]')){
+      for(const g of fields.querySelectorAll('details[data-lazy]'))g.buildLazy?.()
+      groups=[...fields.querySelectorAll('details')]
+      rows=[...fields.querySelectorAll('.param,.axes,.sk-row,.read-row,.color-row')]
+      for(const g of groups)if(!initial.has(g))initial.set(g,g.open)
+    }
     for(const row of rows){
       const name=row.querySelector('label,.line-label,.metric-name')?.textContent||row.textContent
       const title=row.closest('details')?.querySelector('summary')?.textContent||''

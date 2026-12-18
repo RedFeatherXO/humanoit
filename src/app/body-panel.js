@@ -191,12 +191,15 @@ export function bodyParams(ctx){
       pressed(pin,n===ids.length);pin.classList.toggle('mixed',n>0&&n<ids.length)
       pin.title=(n===ids.length?'Release ':'Pin ')+group
     })
-    const content=controls.map(c=>param(ctx,ctx.fixed?{...c,diagnostic:true}:c))
-    if(epic&&!ctx.fixed&&group==='Global'&&ctx.body.native)content.splice(controls.findIndex(c=>c.id===27)+1,0,fatFit(ctx))
-    if(group==='Diagnostics')content.unshift(info('Measured from the fitted model. These values follow the other parameters.'))
-    const fields=epic&&!ctx.fixed&&['Upper Torso','Lower Torso'].includes(group)
-      ?torsoPanel(ctx,content,pin,unitFactor,group==='Lower Torso'):content
-    panel.append(section(ctx,group,fields,false,pin))
+    // Lazy: every body group starts collapsed, so building all of
+    // their sliders up front was most of the Body panel's open cost.
+    panel.append(section(ctx,group,()=>{
+      const content=controls.map(c=>param(ctx,ctx.fixed?{...c,diagnostic:true}:c))
+      if(epic&&!ctx.fixed&&group==='Global'&&ctx.body.native)content.splice(controls.findIndex(c=>c.id===27)+1,0,fatFit(ctx))
+      if(group==='Diagnostics')content.unshift(info('Measured from the fitted model. These values follow the other parameters.'))
+      return epic&&!ctx.fixed&&['Upper Torso','Lower Torso'].includes(group)
+        ?torsoPanel(ctx,content,pin,unitFactor,group==='Lower Torso'):content
+    },false,pin))
   }
   return panel
 }

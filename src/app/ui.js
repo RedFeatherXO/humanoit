@@ -65,9 +65,31 @@ export function titleRow(name,...actions){return div('group-title',h('h3','',nam
 export function section(ctx,name,contents,open=false,suffix=null,tag=''){
   const key=[ctx.tab,ctx.sub,tag,name].join('.')
   const sum=h('summary','pg-module-head',icon('ChevronRight',14),span('section-title',name),suffix)
-  const box=h('details','section',sum,div('section-inner',contents))
+  // A function contents is a lazy section: collapsed slider groups are
+  // the bulk of a panel's DOM and watcher registrations, so build them
+  // only when the section first opens. The control filter builds every
+  // lazy section before searching (details[data-lazy] / buildLazy), so
+  // filtering still sees all rows. Sections remembered as open build
+  // immediately, exactly as before.
+  const lazy=typeof contents==='function'
+  const inner=div('section-inner',lazy?null:contents)
+  const box=h('details','section',sum,inner)
   box.open=ctx.open.get(key)??open
-  box.ontoggle=()=>{if(box.isConnected&&!box.hasAttribute('data-filter'))ctx.open.set(key,box.open)}
+  if(lazy){
+    let built=false
+    box.buildLazy=()=>{
+      if(built)return
+      built=true
+      delete box.dataset.lazy
+      inner.append(...[contents()].flat(Infinity).filter(x=>x!=null&&x!==false))
+    }
+    if(box.open)box.buildLazy()
+    else box.dataset.lazy=''
+  }
+  box.ontoggle=()=>{
+    if(box.open)box.buildLazy?.()
+    if(box.isConnected&&!box.hasAttribute('data-filter'))ctx.open.set(key,box.open)
+  }
   return box
 }
 export const groupBy=(items,property='group')=>{

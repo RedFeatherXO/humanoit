@@ -903,6 +903,8 @@ export async function start(choice){
       params.delete('balance')
     }
     if(ctx.gluteTab==='shape'){
+      // The Lower Torso group builds lazily while collapsed.
+      for(const g of document.querySelectorAll('details[data-lazy]'))g.buildLazy?.()
       const glutes=document.querySelector('[data-region=glutes]')
       if(glutes){
         glutes.closest('details').open=true
