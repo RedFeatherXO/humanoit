@@ -205,3 +205,28 @@ pub extern "C" fn fair_passes(verts:*mut f32,indices:*const u32,coords:*const u3
         }
     }
 }
+
+// Sparse corrective NN of body evaluate() (src/body/rig.js state()):
+// hidden[row[i]] += features[col[i]] * data[i], then ReLU. Was a
+// scattered JS loop over every nonzero (750 features -> 3000 hidden)
+// on each correctives evaluate; row/col/data are static, only the
+// 750 features change per call.
+#[no_mangle]
+pub extern "C" fn sparse_relu(features:*const f32,row:*const u32,col:*const u32,data:*const f32,hidden:*mut f32,nnz:usize,hidden_len:usize){
+    unsafe{
+        // Entries are sorted by row once at setup (rig.js), so each
+        // hidden unit accumulates in a register instead of scattered
+        // read-modify-writes; rows without entries stay zero.
+        for i in 0..hidden_len{*hidden.add(i)=0.0}
+        let mut i=0usize;
+        while i<nnz{
+            let r=*row.add(i) as usize;
+            let mut acc=0.0f32;
+            while i<nnz&&*row.add(i) as usize==r{
+                acc+=*features.add(*col.add(i) as usize)**data.add(i);
+                i+=1;
+            }
+            *hidden.add(r)=if acc<0.0{0.0}else{acc};
+        }
+    }
+}

@@ -223,9 +223,40 @@ export function createRig(data) {
     output.set(identityMesh)
     if (expression) applyShapes(expression, output, 45)
   }
+  // Rust/WASM sparse_relu (rust-kernels): the corrective NN below as
+  // one kernel call instead of a scattered JS loop over every nonzero
+  // on each correctives evaluate. Entries are sorted by row once so
+  // the kernel accumulates per hidden unit in a register; buffers are
+  // static, only the 750 features change per call. Until the kernels
+  // finish loading the JS loop runs, the same pattern skin() uses; a
+  // failed WASM load still throws hard from kernels().
+  let nnBuf = null
+  const nnWasm = () => {
+    const api = kernels()
+    if (!api?.sparse_relu) return false
+    if (!nnBuf) {
+      const order = Array.from({ length: nnData.length }, (_, i) => i).sort(
+        (a, b) => nnRow[a] - nnRow[b] || nnCol[a] - nnCol[b]
+      )
+      nnBuf = {
+        fp: api.alloc(features.length),
+        rp: api.alloc(nnData.length),
+        cp: api.alloc(nnData.length),
+        dp: api.alloc(nnData.length),
+        hp: api.alloc(hidden.length),
+      }
+      u32(nnBuf.rp, nnData.length).set(order.map((i) => nnRow[i]))
+      u32(nnBuf.cp, nnData.length).set(order.map((i) => nnCol[i]))
+      f32(nnBuf.dp, nnData.length).set(order.map((i) => nnData[i]))
+    }
+    f32(nnBuf.fp, features.length).set(features)
+    api.sparse_relu(nnBuf.fp, nnBuf.rp, nnBuf.cp, nnBuf.dp, nnBuf.hp, nnData.length, hidden.length)
+    hidden.set(f32(nnBuf.hp, hidden.length))
+    return true
+  }
   function state(params, rig, correctives = false, headScale = 1, angles, poseEuler) {
     jointState(data, params, rig, correctives ? features : null, local, headScale, angles, poseEuler)
-    if (correctives) {
+    if (correctives && !nnWasm()) {
       hidden.fill(0)
       for (let i = 0; i < nnData.length; i++) hidden[nnRow[i]] += features[nnCol[i]] * nnData[i]
       for (let i = 0; i < hidden.length; i++) if (hidden[i] < 0) hidden[i] = 0
