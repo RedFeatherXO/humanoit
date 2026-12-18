@@ -45,7 +45,18 @@ function treeFor(surface){
   function build(start,end,depth){
     const node=count++,off=6*node
     fit(node,start,end)
-    if(end-start<=6){
+    // Leaf size 12 (was 6): halves the node count, so the wide refit
+    // on every body-slider frame, sweep, small-patch refits and the
+    // tree build all get cheaper; closest() pays ~5% for testing up
+    // to 12 faces per leaf. Measured interleaved on a synthetic
+    // 75k-vert/149.4k-tri mesh (VM, no GPU): wide refit best
+    // 2.38->1.89ms, sweep x1000 0.84->0.80, small patch 0.19->0.18,
+    // closest x1000 2.55->2.69 (limit .05). Break-even is roughly
+    // 3500 closest queries per wide refit. Shared-edge ties can now
+    // resolve to the other incident face; the closest point is the
+    // same. The WASM thresholds below are halved with the node
+    // count so the same triangle sizes take the WASM paths as before.
+    if(end-start<=12){
       left[node]=-start;right[node]=end
       return node
     }
@@ -65,7 +76,7 @@ function treeFor(surface){
   }
   build(0,n,0)
   // Refit runs on every body evaluate. A leaf's bounds only need its
-  // unique vertices (~8 of the 18 triangle corners for a welded mesh),
+  // unique vertices (about a third of the triangle corners for a welded mesh),
   // so list their offsets once instead of re-walking order/indices and
   // re-reading shared corners on every refit. Min/max over the unique
   // set is identical to min/max over all corners.
@@ -131,7 +142,7 @@ function treeFor(surface){
     merge(node,a,b)
   }
   // Rust/WASM bvh_refit (rust-kernels) for the full refit below: the
-  // body tree has ~49k nodes and a wide evaluate (body slider) refits
+  // body tree has ~25k nodes and a wide evaluate (body slider) refits
   // all of them. Topology buffers are static, only positions are
   // copied per call and bounds copied back; bounds are bit-identical
   // to the JS loop (same min/max over the same unique leaf vertices).
@@ -159,7 +170,7 @@ function treeFor(surface){
     return refitBuf
   }
   function refitWasm(positionsCopied){
-    if(count<8192)return false
+    if(count<4096)return false
     const api=kernels()
     if(!api?.bvh_refit)return false
     ensureRefitBuf(api)
@@ -186,7 +197,7 @@ function treeFor(surface){
       // copied. Small trees and the time until the kernels load keep
       // the JS scan; wasmPrevCurrent tracks whether the resident
       // previous frame still matches `previous` after any JS path.
-      if(count>=8192){
+      if(count>=4096){
         const api=kernels()
         if(api?.bvh_changed_box&&api.bvh_refit){
           ensureRefitBuf(api)
@@ -289,7 +300,7 @@ function treeFor(surface){
     // Unreferenced WASM positions stay stale but no leaf or face of
     // this tree reads them. Small trees and the time until the kernels
     // load keep the JS region refit below.
-    if(count>=512){
+    if(count>=256){
       const api=kernels()
       if(api?.bvh_refit){
         ensureRefitBuf(api)
@@ -490,7 +501,7 @@ function treeFor(surface){
   // resolveClearance already queries in WASM; later frames scatter
   // only the referenced offsets through refitFrom().
   function syncWasm(){
-    if(count<512)return
+    if(count<256)return
     const api=kernels()
     if(!api?.bvh_refit)return
     ensureRefitBuf(api)

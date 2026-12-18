@@ -337,26 +337,39 @@ pub extern "C" fn bvh_closest(pos:*const f32,bounds:*const f32,left:*const i32,r
                 let (rx,ry,rz)=(x-ax,y-ay,z-az);
                 let d1=bx*rx+by*ry+bz*rz;
                 let d2=cx*rx+cy*ry+cz*rz;
-                let bb=bx*bx+by*by+bz*bz;
-                let bc=bx*cx+by*cy+bz*cz;
-                let cc=cx*cx+cy*cy+cz*cz;
-                let (d3,d4,d5,d6)=(d1-bb,d2-bc,d1-bc,d2-cc);
-                let (aa,bb2,cc2)=(d3*d6-d5*d4,d5*d2-d1*d6,d1*d4-d3*d2);
-                let (u,v)=
-                    if d1<=0.0&&d2<=0.0{(0.0,0.0)}
-                    else if d3>=0.0&&d4<=d3{(1.0,0.0)}
+                // Same region chain and arithmetic as the JS loop, but
+                // bb/bc/cc and the three determinants are only
+                // computed when a region test actually needs them:
+                // corner-A faces skip them entirely, edge faces skip
+                // the determinants of the later regions.
+                let (u,v)=if d1<=0.0&&d2<=0.0{(0.0,0.0)}else{
+                    let bb=bx*bx+by*by+bz*bz;
+                    let bc=bx*cx+by*cy+bz*cz;
+                    let cc=cx*cx+cy*cy+cz*cz;
+                    let (d3,d4,d5,d6)=(d1-bb,d2-bc,d1-bc,d2-cc);
+                    if d3>=0.0&&d4<=d3{(1.0,0.0)}
                     else if d6>=0.0&&d5<=d6{(0.0,1.0)}
-                    else if cc2<=0.0&&d1>=0.0&&d3<=0.0{(d1/if bb==0.0{1.0}else{bb},0.0)}
-                    else if bb2<=0.0&&d2>=0.0&&d6<=0.0{(0.0,d2/if cc==0.0{1.0}else{cc})}
-                    else if aa<=0.0&&d4>=d3&&d5>=d6{
-                        let den=(d4-d3)+(d5-d6);
-                        let v=(d4-d3)/if den==0.0{1.0}else{den};
-                        (1.0-v,v)
-                    }else{
-                        let s=aa+bb2+cc2;
-                        let inv=1.0/if s==0.0{1.0}else{s};
-                        (bb2*inv,cc2*inv)
-                    };
+                    else{
+                        let cc2=d1*d4-d3*d2;
+                        if cc2<=0.0&&d1>=0.0&&d3<=0.0{(d1/if bb==0.0{1.0}else{bb},0.0)}
+                        else{
+                            let bb2=d5*d2-d1*d6;
+                            if bb2<=0.0&&d2>=0.0&&d6<=0.0{(0.0,d2/if cc==0.0{1.0}else{cc})}
+                            else{
+                                let aa=d3*d6-d5*d4;
+                                if aa<=0.0&&d4>=d3&&d5>=d6{
+                                    let den=(d4-d3)+(d5-d6);
+                                    let v=(d4-d3)/if den==0.0{1.0}else{den};
+                                    (1.0-v,v)
+                                }else{
+                                    let s=aa+bb2+cc2;
+                                    let inv=1.0/if s==0.0{1.0}else{s};
+                                    (bb2*inv,cc2*inv)
+                                }
+                            }
+                        }
+                    }
+                };
                 let (dx,dy,dz)=(rx-bx*u-cx*v,ry-by*u-cy*v,rz-bz*u-cz*v);
                 let dd=dx*dx+dy*dy+dz*dz;
                 if dd>=best{continue}
