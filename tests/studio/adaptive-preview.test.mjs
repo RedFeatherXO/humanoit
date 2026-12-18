@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import {PlaneGeometry} from 'three'
 import {buildPatches} from '../../src/clothing/preview-patches.js'
 import {choosePatch} from '../../src/clothing/preview-geometry.js'
-import {frameBudget,pressureController,previewScale} from '../../src/studio/frame-budget.js'
+import {frameBudget,pressureController,previewScale,reflectPrograms} from '../../src/studio/frame-budget.js'
 import {tearMip} from '../../src/clothing/tear-mip.js'
 import {spanBudget,strandScale,sameScale,movingBudget} from '../../src/hair-studio/strand-budget.js'
 import {envelope} from '../../src/motion/preview-bounds.js'
@@ -286,4 +286,29 @@ test('ordinary 10ms frames earn full quality back',()=>{
   let p=2
   for(let i=0;i<100;i++)p=c.sample(10,10,null)
   assert.equal(p,0)
+})
+
+
+test('program reflection is chunked, polls parallel compile, and cancels',async()=>{
+  const order=[]
+  const program=(name,readyAfter=0)=>{
+    let polls=0
+    return {isReady:()=>++polls>readyAfter,
+      getUniforms:()=>order.push(name)}
+  }
+  // Without parallel compile each program still gets its own macrotask.
+  const gate=reflectPrograms([program('a'),program('b'),program('c')])
+  assert.deepEqual(order,[])
+  assert.equal(await gate.done,true)
+  assert.deepEqual(order,['a','b','c'])
+  // With it, reflection waits for readiness instead of blocking.
+  order.length=0
+  assert.equal(await reflectPrograms([program('slow',3)],{parallel:true}).done,true)
+  assert.deepEqual(order,['slow'])
+  // A still/export cancelling the warm-up resolves false, no reflection.
+  order.length=0
+  const cancelled=reflectPrograms([program('x'),program('y')])
+  cancelled.cancel()
+  assert.equal(await cancelled.done,false)
+  assert.deepEqual(order,[])
 })

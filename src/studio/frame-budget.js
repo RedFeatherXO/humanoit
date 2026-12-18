@@ -138,3 +138,33 @@ export function frameBudget(renderer,stats){
   }
   return {begin,end,busy,settled,mark,note,dispose}
 }
+
+// Reflect compiled programs one per macrotask. Three's first-use
+// reflection is where a not-yet-linked program blocks; chunking it
+// keeps the UI painting between programs while the rest keep
+// compiling on driver threads, instead of one block for the scene.
+// With KHR_parallel_shader_compile each program is polled until
+// ready (bounded); without it reflection itself is the wait, still
+// chunked. Resolves true when done, false when cancelled.
+export function reflectPrograms(programs,{parallel=false,timeoutMs=15000,
+  now=()=>performance.now(),schedule=(fn,ms)=>setTimeout(fn,ms)}={}){
+  const queue=[...programs],deadline=now()+timeoutMs
+  let cancelled=false,timer,finish
+  const done=new Promise(resolve=>{finish=resolve
+    const step=()=>{
+      if(cancelled)return resolve(false)
+      const program=queue[0]
+      if(program&&parallel&&now()<deadline&&!program.isReady()){
+        timer=schedule(step,16);return
+      }
+      if(program){
+        queue.shift()
+        try{program.getUniforms()}catch{}
+        timer=schedule(step,0);return
+      }
+      resolve(true)
+    }
+    timer=schedule(step,0)
+  })
+  return {done,cancel(){cancelled=true;clearTimeout(timer);finish(false)}}
+}

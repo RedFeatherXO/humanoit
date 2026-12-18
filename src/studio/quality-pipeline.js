@@ -1,5 +1,5 @@
 import {glassesPass} from '../clothing/night/glasses-pass.js'
-import {frameBudget,previewScale} from './frame-budget.js'
+import {frameBudget,previewScale,reflectPrograms} from './frame-budget.js'
 import * as T from 'three'
 import {vertexShader,glareShader,compositeShader,resolveShader} from './quality-glsl.js'
 import {currentQuality,renderDimensions} from './quality.js'
@@ -52,7 +52,7 @@ export function qualityPipeline(renderer){
   }
   const previous=new T.Matrix4(),now=new T.Matrix4(),inverse=new T.Matrix4(),original=new T.Matrix4()
   const u=composite.uniforms
-  let delayed=0,request=0,valid=false,refinements=0,live=false,active=false
+  let delayed=0,request=0,valid=false,refinements=0,live=false,active=false,warmed=false,warming=null,warmMs=0
   const stats={width:0,height:0,samples:0,hdr:float,processing:false}
   if(typeof window!=='undefined')window.__humanoitQuality=stats // perf-report reads scale/pressure
   const budget=frameBudget(renderer,stats)
@@ -86,10 +86,59 @@ export function qualityPipeline(renderer){
     if(live!==!!profile){valid=false;live=!!profile;trim()}
     if(!profile&&active)clear()
   }
+  // The first draw otherwise compiles every scene program one by one on
+  // first use: linkProgram is submitted and Three's lazy uniform
+  // reflection immediately waits for it, so a dozen large fragment
+  // shaders (body, garments, eyes, teeth, hair) serialize into a single
+  // multi-second main-thread block before anything paints. Submit all
+  // programs together instead, let the driver compile them in parallel
+  // while the UI paints, and only then paint the (coalesced) first
+  // frame. With KHR_parallel_shader_compile readiness is polled; without
+  // it a macrotask yield still lets background compilation progress.
+  // Stills and render-target draws (exports, captures) never defer.
+  function submitWarm(scene,camera,look){
+    const materials=new Set()
+    scene.traverseVisible(object=>{
+      if(object.material)for(const m of [].concat(object.material))materials.add(m)
+    })
+    try{
+      // Programs are keyed by the active target's color space: the
+      // profile path draws the scene into a linear buffer, the plain
+      // path into the display target. Compile the variant that the
+      // first paint will actually use, not a canvas variant.
+      renderer.setRenderTarget(currentQuality(look?.quality)?fast[0]:display)
+      renderer.compile(scene,camera)
+      for(const m of [present,filter,resolve,composite]){
+        quad.material=m;materials.add(m);renderer.compile(quad,view)
+      }
+      renderer.getContext().flush?.()
+    }finally{renderer.setRenderTarget(null)}
+    const programs=new Set()
+    for(const m of materials)
+      for(const program of renderer.properties.get(m)?.programs?.values()??[])programs.add(program)
+    return [...programs]
+  }
   function draw(scene,camera,orbit,look,still=false){
     cancel()
     const output=renderer.getRenderTarget()
     const adaptive=!still&&!output
+    if(adaptive&&!warmed){
+      if(warming){warming.args=[scene,camera,orbit,look,still];return}
+      let programs=[]
+      try{programs=submitWarm(scene,camera,look)}catch{programs=[]}
+      const started=performance.now()
+      const gate=reflectPrograms(programs,{
+        parallel:renderer.extensions.has('KHR_parallel_shader_compile')})
+      warming={args:[scene,camera,orbit,look,still],gate}
+      gate.done.then(ok=>{
+        if(!ok||!warming)return
+        const args=warming.args;warming=null;warmed=true
+        warmMs=performance.now()-started
+        draw(...args)
+      })
+      return
+    }
+    if(!adaptive&&warming){warming.gate.cancel();warming=null;warmed=true}
     const start=performance.now()
     const dragging=adaptive&&orbit.state>=0
     const pressure=adaptive?budget.begin(dragging):0
@@ -107,7 +156,14 @@ export function qualityPipeline(renderer){
         camera.userData.previewScale=1
       }
     }
+    // A deferred first paint must not look cheap: its compile time is
+    // frame cost, and refinement/accumulation gates read cpuMs. Without
+    // this they queue larger renders behind the first frame and block
+    // the next input for seconds on a software rasterizer.
+    const warm=warmMs;warmMs=0
+    if(warm){stats.cpuMs=Math.max(stats.cpuMs,warm);budget.note(warm)}
     try{paint(pressure)}finally{if(adaptive)budget.end(start)}
+    if(warm)stats.cpuMs=Math.max(stats.cpuMs,warm)
     // Progressive refinement like Blender's viewport: step the render
     // resolution back up in stages instead of one full-quality frame.
     // Only when the reduced frame was cheap enough that a larger one is
@@ -291,6 +347,7 @@ export function qualityPipeline(renderer){
     },155)
   }
   function dispose(){
+    if(warming){warming.gate.cancel();warming=null}
     cancel()
     clearTimeout(evict)
     budget.dispose()
