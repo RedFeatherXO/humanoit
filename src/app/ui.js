@@ -213,15 +213,21 @@ export function picker(ctx,property,label,colors,onSet){
 }
 export function colorPicker(ctx,label,colors,read,write){
   const swatches=div('swatches')
+  // The native color dialog fires input far faster than a full edit
+  // and draw can apply, replaying stale colors like an uncoalesced
+  // slider drag. Coalesce to the latest value per frame; end and
+  // swatch commits flush the queued sample first so order, the final
+  // value and the undo checkpoint behave exactly as before.
+  const drag=dragCoalescer(v=>write(v,'drag'))
   const buttons=colors.map(hex=>{
     const el=attr(h('button','swatch'),{'aria-label':label+' '+hex,title:hex})
-    el.style.background=hex;el.onclick=()=>write(hex,'commit')
+    el.style.background=hex;el.onclick=()=>{drag.flush();write(hex,'commit')}
     swatches.append(el)
     return [el,hex]
   })
   const custom=attr(h('input'),{type:'color','aria-label':/color$/i.test(label)?label:label+' color'})
-  custom.oninput=()=>write(custom.value,'drag')
-  custom.onchange=()=>write(custom.value,'end')
+  custom.oninput=()=>drag.push(custom.value)
+  custom.onchange=()=>{drag.flush();write(custom.value,'end')}
   swatches.append(h('label','add-color',custom))
   ctx.watch(()=>{
     const v=read()
