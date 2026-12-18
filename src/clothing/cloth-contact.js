@@ -169,6 +169,36 @@ function treeFor(surface){
       else merge(node,a,b)
     }
   }
+  // Local grip trees hold a full-size copy of the skin positions but
+  // only reference a bounded patch of vertices. Copying the whole
+  // buffer in and rescanning it against previous on every evaluate
+  // costs more than the local queries themselves, so update only the
+  // referenced vertex offsets from the live source buffer and derive
+  // the changed box from those offsets alone. Bounds stay identical:
+  // every triangle corner is in offsets, and the region/full choice
+  // uses the same previous-coordinate box refit() computes.
+  function refitFrom(source,offsets){
+    let x=Infinity,y=x,z=x,X=-x,Y=-x,Z=-x
+    for(let j=0;j<offsets.length;j++){
+      const k=offsets[j]
+      if(previous&&!(previous[k]===source[k]&&previous[k+1]===source[k+1]&&previous[k+2]===source[k+2])){
+        const a=Math.fround(previous[k]),b=Math.fround(previous[k+1]),c=Math.fround(previous[k+2])
+        x=min(x,a);y=min(y,b);z=min(z,c)
+        X=max(X,a);Y=max(Y,b);Z=max(Z,c)
+      }
+      p[k]=source[k];p[k+1]=source[k+1];p[k+2]=source[k+2]
+      if(previous){previous[k]=source[k];previous[k+1]=source[k+1];previous[k+2]=source[k+2]}
+    }
+    if(previous&&x===Infinity)return
+    if(previous&&X-x<.5&&Y-y<.5&&Z-z<.5){wasmCurrent=false;return refitRegion(0,x,y,z,X,Y,Z)}
+    if(refitWasm())return
+    wasmCurrent=false
+    for(let node=count-1;node>=0;node--){
+      const a=left[node],b=right[node]
+      if(a<=0)fitLeaf(node)
+      else merge(node,a,b)
+    }
+  }
   function distance(node,x,y,z){
     const i=node*6
     const u=max(0,bounds[i]-x,x-bounds[i+3])
@@ -322,7 +352,7 @@ function treeFor(surface){
     }
     return travel
   }
-  tree={refit,closest,sweep,positions:p,triangles:t,count:t.length}
+  tree={refit,refitFrom,closest,sweep,positions:p,triangles:t,count:t.length}
   trees.set(surface,tree)
   return tree
 }
@@ -351,16 +381,20 @@ export function bodyColliders(body,frame){
 // Reserve room both for moving the query and for skin moving into it.
 const localSkins=new WeakMap()
 const drift=.015
-function stillOutside(p,planes,{min:lo,max:hi}){
-  if(p.length!==planes.length*3)return false
+function stillOutside(p,last,{min:lo,max:hi}){
+  if(p.length!==last.vertexCount*3)return false
   // Every excluded triangle had all three corners beyond a common plane.
   // Only recheck that plane. Moving an arm needn't rebuild a calf collider.
-  for(let i=0,k=0;i<planes.length;i++,k+=3){
-    const mask=planes[i]
-    if(mask&1&&p[k+1]>=lo.y||mask&2&&p[k+1]<=hi.y||
-       mask&4&&p[k]>=lo.x||mask&8&&p[k]<=hi.x||
-       mask&16&&p[k+2]>=lo.z||mask&32&&p[k+2]<=hi.z)return false
-  }
+  // The per-plane offset lists keep each recheck a single-coordinate
+  // scan instead of walking every skin vertex against a mask byte on
+  // every evaluate; the predicates are the same ones the mask encoded.
+  const lists=last.planeLists
+  let a=lists[0];for(let j=0;j<a.length;j++)if(p[a[j]]>=lo.y)return false
+  a=lists[1];for(let j=0;j<a.length;j++)if(p[a[j]]<=hi.y)return false
+  a=lists[2];for(let j=0;j<a.length;j++)if(p[a[j]]>=lo.x)return false
+  a=lists[3];for(let j=0;j<a.length;j++)if(p[a[j]]<=hi.x)return false
+  a=lists[4];for(let j=0;j<a.length;j++)if(p[a[j]]>=lo.z)return false
+  a=lists[5];for(let j=0;j<a.length;j++)if(p[a[j]]<=hi.z)return false
   return true
 }
 export function releaseGripCollider(owner){localSkins.delete(owner)}
@@ -373,11 +407,11 @@ export function gripCollider(body,frame,box,owner=body){
     return shared.tree
   }
   const last=localSkins.get(owner)
-  if(last?.index===t&&last.bounds.containsBox(box)&&stillOutside(p,last.planes,box)){
+  if(last?.index===t&&last.bounds.containsBox(box)&&stillOutside(p,last,box)){
     // The first contact can switch from authored to dynamics buffers
     // without changing the topology or invalidating the neighbourhood.
-    last.positions.set(p)
-    last.tree?.refit()
+    // Only the patch vertices the local tree references are copied in.
+    last.tree?.refitFrom(p,last.localOffsets)
     return last.tree
   }
   const bounds=box.clone().expandByScalar(drift)
@@ -393,7 +427,23 @@ export function gripCollider(body,frame,box,owner=body){
       planes[t[j]]|=plane;planes[t[j+1]]|=plane;planes[t[j+2]]|=plane
     }
   }
-  const mesh={bounds,planes,index:t,positions:p.slice(),indices:Uint32Array.from(ids),skin:true}
+  const planeLists=[[],[],[],[],[],[]]
+  for(let i=0;i<planes.length;i++){
+    const mask=planes[i]
+    if(!mask)continue
+    if(mask&1)planeLists[0].push(3*i+1)
+    if(mask&2)planeLists[1].push(3*i+1)
+    if(mask&4)planeLists[2].push(3*i)
+    if(mask&8)planeLists[3].push(3*i)
+    if(mask&16)planeLists[4].push(3*i+2)
+    if(mask&32)planeLists[5].push(3*i+2)
+  }
+  const seen=new Uint8Array(p.length/3),localList=[]
+  for(const v of ids)if(!seen[v]){seen[v]=1;localList.push(3*v)}
+  const mesh={bounds,vertexCount:p.length/3,
+    planeLists:planeLists.map(list=>Uint32Array.from(list)),
+    localOffsets:Uint32Array.from(localList),
+    index:t,positions:p.slice(),indices:Uint32Array.from(ids),skin:true}
   if(ids.length)mesh.tree=treeFor(mesh)
   localSkins.set(owner,mesh)
   return mesh.tree
