@@ -393,3 +393,23 @@ pub extern "C" fn vertex_normals(pos:*const f32,tri:*const u32,tri_count:usize,o
         }
     }
 }
+
+// Indexed gather-expand of xyz triples (src/math/mesh.js expand() and the
+// restPositions expand in src/body/index.js): out[i] = src[map[i]] with
+// optional uniform scale and Y offset. The JS gather over the ~90k render
+// vertices ran on every shape change (restPositions) and again per
+// attribute when the UV-seam split mesh syncs in the studio figure. The
+// index map is static per mesh and stays resident in WASM memory; only
+// the source triples go in and the expanded triples come back.
+#[no_mangle]
+pub extern "C" fn expand_gather(src:*const f32,map:*const u32,out:*mut f32,n:usize,scale:f32,dy:f32){
+    unsafe{
+        for i in 0..n{
+            let k=(*map.add(i) as usize)*3;
+            let o=i*3;
+            *out.add(o)=*src.add(k)*scale;
+            *out.add(o+1)=*src.add(k+1)*scale+dy;
+            *out.add(o+2)=*src.add(k+2)*scale;
+        }
+    }
+}

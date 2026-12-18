@@ -202,6 +202,30 @@ function createBody(data) {
     if (computeNormals) m.normals.set(f32(finishBuf.np, m.normals.length))
     return true
   }
+  // Same expand_gather kernel for the restPositions expand, which ran
+  // as a JS gather over every render vertex on each shape change
+  // (evaluate cache miss and evaluateRaw). baseIndex stays resident;
+  // until the kernels load the JS expand3 below runs, as in finish().
+  let restBuf = null
+  const expandRest = (src, scale, dy) => {
+    const api = kernels()
+    if (!api?.expand_gather) {
+      expand3(src, baseIndex3, m.restPositions, scale, dy)
+      return
+    }
+    if (!restBuf || restBuf.srcLen !== src.length) {
+      restBuf = {
+        srcLen: src.length,
+        sp: api.alloc(src.length),
+        bp: api.alloc(vertexCount),
+        op: api.alloc(m.restPositions.length),
+      }
+      u32(restBuf.bp, vertexCount).set(baseIndex)
+    }
+    f32(restBuf.sp, src.length).set(src)
+    api.expand_gather(restBuf.sp, restBuf.bp, restBuf.op, vertexCount, scale, dy)
+    m.restPositions.set(f32(restBuf.op, m.restPositions.length))
+  }
   const finish = (positions, rig, scale, dy, computeNormals = true) => {
     if (!finishWasm(positions, scale, dy, computeNormals)) {
       expand(positions, baseIndex, m.positions, scale, dy)
@@ -230,7 +254,7 @@ function createBody(data) {
     p.set(m.parameters.subarray(130), 130)
     state.state(p, state.rest)
     state.skin(state.rest, shape, rest)
-    expand3(rest, baseIndex3, m.restPositions, 0.01, 0)
+    expandRest(rest, 0.01, 0)
     storeState(state.rest, m.restJoints, m.restRotations, m.restScales, 0.01, 0)
     state.state(m.parameters, state.posed, correctives)
     state.skin(state.posed, shape, v, correctives)
@@ -264,7 +288,7 @@ function createBody(data) {
       const box = floorCrown(rest, crown)
       floor = box[0]
       scale = (u.height * 0.01) / (box[1] - floor)
-      expand3(rest, baseIndex3, m.restPositions, scale, -floor * scale)
+      expandRest(rest, scale, -floor * scale)
       storeState(state.rest, m.restJoints, m.restRotations, m.restScales, scale, -floor * scale)
       cache = key
     }

@@ -46,7 +46,34 @@ export function normals(positions, triangles, out=new Float32Array(positions.len
   }
   return out
 }
+// Rust/WASM expand_gather for the same gather: the studio figure syncs
+// the UV-seam split mesh through expand() per attribute (position,
+// normal) on every body change, ~90k render vertices each. The index
+// map is static per mesh and stays resident keyed by the map array;
+// only source triples go in and expanded triples come back. Small or
+// non-typed inputs keep the JS loop, as does the time until the
+// kernels finish loading.
+const expandBuffers=new WeakMap()
+function expandWasm(src, map, out) {
+  if(!(src instanceof Float32Array)||!(out instanceof Float32Array)||
+     !(map instanceof Uint32Array)||out.length!==map.length*3||
+     map.length<3000)return false
+  const api=kernels()
+  if(!api?.expand_gather)return false
+  let buf=expandBuffers.get(map)
+  if(!buf||buf.srcLen!==src.length){
+    buf={srcLen:src.length,sp:api.alloc(src.length),
+      mp:api.alloc(map.length),op:api.alloc(out.length)}
+    u32(buf.mp,map.length).set(map)
+    expandBuffers.set(map,buf)
+  }
+  f32(buf.sp,src.length).set(src)
+  api.expand_gather(buf.sp,buf.mp,buf.op,map.length,1,0)
+  out.set(f32(buf.op,out.length))
+  return true
+}
 export function expand(src, map, out=new Float32Array(map.length*3)) {
+  if(expandWasm(src,map,out))return out
   for(let i=0,j=0;i<map.length;i++,j+=3){
     const k=3*map[i]
     out[j]=src[k];out[j+1]=src[k+1];out[j+2]=src[k+2]
