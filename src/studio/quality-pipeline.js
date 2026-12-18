@@ -140,7 +140,7 @@ export function qualityPipeline(renderer){
           const started=performance.now()
           paint(Math.max(0,level));budget.mark()
           stats.cpuMs=performance.now()-started;budget.note(stats.cpuMs)
-          if(level>0&&stats.cpuMs<=100)delayed=setTimeout(step,120)
+          if(level>0&&stats.cpuMs<=100)delayed=setTimeout(step,80)
         })
       }
       delayed=setTimeout(step,145)
@@ -149,7 +149,10 @@ export function qualityPipeline(renderer){
   function renderScene(scene,camera,orbit,look,still,pressure,output){
     const profile=currentQuality(look?.quality)
     const canvas=renderer.domElement
-    const desired=camera.userData.dragging?.35:pressure===4?.25:pressure===3?.5:pressure===2?.65:pressure===1?.8:.9
+    // Even area ratios between steps (~0.55-0.65x pixels each) so every
+    // pressure change buys a similar frame-time factor; the old
+    // .5->.25 jump quartered pixels in one visible pop.
+    const desired=camera.userData.dragging?.3:pressure===4?.3:pressure===3?.45:pressure===2?.6:pressure===1?.75:.9
     // The 1/pixelRatio floor keeps mild reductions at CSS resolution, but
     // it must not cancel severe ones: at pixelRatio 1 it pinned scale to
     // 1, so pressure 3/4 and dragging never reduced the frame at all and

@@ -1,7 +1,7 @@
 // Perf feedback for Meik: records load/panel/slider latencies, frame times
 // and longtasks, copies a JSON report to the clipboard on demand.
 // Inert until the button is used; observers are passive and cheap.
-const PANELS = ['Hair', 'Face', 'Body', 'Eyes', 'Style', 'Clothing', 'Hands', 'Feet', 'Pose', 'Animation', 'Presets']
+const PANELS = ['Hair', 'Face', 'Body', 'Eyes', 'Style', 'Clothing', 'Hands', 'Feet', 'Pose', 'Animation', 'Presets', 'Wire', 'Studio', 'Clay', 'Rig']
 const data = {
   startedAt: new Date().toISOString(),
   load: {},

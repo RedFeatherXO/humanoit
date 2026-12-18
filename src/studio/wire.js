@@ -1,4 +1,20 @@
 import * as T from 'three'
+// Shared edges were emitted once per adjacent face, doubling line
+// rasterization. Pack each undirected edge into one float64 key,
+// sort and dedupe: half the segments, same picture.
+function uniqueEdges(pairs){
+  const keys=new Float64Array(pairs.length/2)
+  for(let i=0;i<keys.length;i++)keys[i]=pairs[i*2]*4294967296+pairs[i*2+1]
+  keys.sort()
+  const out=new Uint32Array(keys.length*2)
+  let k=0,prev=-1
+  for(const key of keys){
+    if(key===prev)continue
+    prev=key
+    out[k++]=Math.floor(key/4294967296);out[k++]=key%4294967296
+  }
+  return out.subarray(0,k)
+}
 export function createWire(body,mesh){
   const {quads,baseIndex,indices}=body
   const edges=[]
@@ -9,7 +25,7 @@ export function createWire(body,mesh){
     if(a<b)edges.push(a,b)
   }
   const geometry=new T.BufferGeometry()
-  geometry.setIndex(new T.BufferAttribute(Uint32Array.from(edges),1))
+  geometry.setIndex(new T.BufferAttribute(uniqueEdges(edges),1))
   const mat=new T.LineBasicMaterial({color:0x26223f,transparent:true,opacity:.6,depthWrite:false})
   const lines=new T.LineSegments(geometry,mat)
   lines.frustumCulled=false;lines.name='Topology guides';lines.renderOrder=3;lines.visible=false
@@ -30,15 +46,16 @@ export function createWire(body,mesh){
         refined=new T.BufferGeometry()
         refined.setIndex(new T.BufferAttribute(new Uint32Array(Math.ceil(count/98304)*98304),1))
       }
-      const out=refined.index.array,tri=data.index
-      let k=0
+      const tri=data.index,pairs=[]
       for(let i=0;i<tri.length;i+=3){
         const a=tri[i],b=tri[i+1],c=tri[i+2]
-        if(a<b){out[k++]=a;out[k++]=b}
-        if(b<c){out[k++]=b;out[k++]=c}
-        if(c<a){out[k++]=c;out[k++]=a}
+        if(a<b)pairs.push(a,b)
+        if(b<c)pairs.push(b,c)
+        if(c<a)pairs.push(c,a)
       }
-      refined.setDrawRange(0,k);refined.index.needsUpdate=true;layout=data
+      const unique=uniqueEdges(pairs)
+      refined.index.array.set(unique)
+      refined.setDrawRange(0,unique.length);refined.index.needsUpdate=true;layout=data
     }
     refined.setAttribute('position',position)
     lines.geometry=refined
