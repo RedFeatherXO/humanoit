@@ -7,6 +7,7 @@ import {digest} from './projects.js'
 import {missingCharacter} from '../../../services/character-catalog.mjs'
 import {mountPackages} from '../packages.js'
 import {nativeFiles,servePack,packClientId} from './pack-bridge.js'
+import {installPerfReport} from '../../app/perf-report.js'
 import '../../app/editor.css'
 import '../../app/companion-access.css'
 import './start.css'
@@ -112,6 +113,7 @@ function activate(view,swReady){
 }
 
 export async function openWebWorkspace(entry){
+  installPerfReport()
   const view=showFrame(entry)
   for(;;){
     try{
