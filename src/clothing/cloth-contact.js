@@ -44,6 +44,38 @@ function treeFor(surface){
     return node
   }
   build(0,n,0)
+  // Refit runs on every body evaluate. A leaf's bounds only need its
+  // unique vertices (~8 of the 18 triangle corners for a welded mesh),
+  // so list their offsets once instead of re-walking order/indices and
+  // re-reading shared corners on every refit. Min/max over the unique
+  // set is identical to min/max over all corners.
+  const leafIndex=new Int32Array(count).fill(-1)
+  const leafRanges=[0],leafVerts=[],seenMark=new Int32Array(p.length/3)
+  for(let node=0;node<count;node++){
+    if(left[node]>0)continue
+    leafIndex[node]=leafRanges.length-1
+    for(let i=-left[node];i<right[node];i++){
+      const f=order[i]
+      for(let k=0;k<3;k++){
+        const v=t[f+k]
+        if(seenMark[v]!==node+1){seenMark[v]=node+1;leafVerts.push(v*3)}
+      }
+    }
+    leafRanges.push(leafVerts.length)
+  }
+  const leafOffsets=Uint32Array.from(leafVerts),leafSpans=Uint32Array.from(leafRanges)
+  function fitLeaf(node){
+    const off=6*node,leaf=leafIndex[node]
+    let x=Infinity,y=x,z=x,X=-x,Y=-x,Z=-x
+    for(let i=leafSpans[leaf];i<leafSpans[leaf+1];i++){
+      const a=leafOffsets[i],vx=p[a],vy=p[a+1],vz=p[a+2]
+      if(vx<x)x=vx;if(vx>X)X=vx
+      if(vy<y)y=vy;if(vy>Y)Y=vy
+      if(vz<z)z=vz;if(vz>Z)Z=vz
+    }
+    bounds[off]=x;bounds[off+1]=y;bounds[off+2]=z
+    bounds[off+3]=X;bounds[off+4]=Y;bounds[off+5]=Z
+  }
   const stack=new Uint32Array(64),distances=new Float64Array(64)
   // Several layers can ask for skin contact in the same posed frame.
   // Avoid walking every triangle again when the sampled skin is identical.
@@ -60,7 +92,7 @@ function treeFor(surface){
     if(bounds[off]>X||bounds[off+1]>Y||bounds[off+2]>Z||
       bounds[off+3]<x||bounds[off+4]<y||bounds[off+5]<z)return
     const a=left[node],b=right[node]
-    if(a<=0){fit(node,-a,b);return}
+    if(a<=0){fitLeaf(node);return}
     refitRegion(a,x,y,z,X,Y,Z)
     refitRegion(b,x,y,z,X,Y,Z)
     merge(node,a,b)
@@ -70,20 +102,27 @@ function treeFor(surface){
       // A moving stitch normally affects a small patch of skin. The
       // previous coordinates identify every leaf that can have changed,
       // even when vertices have travelled outside their old bounds.
-      let x=Infinity,y=x,z=x,X=-x,Y=-x,Z=-x
+      let x=Infinity,y=x,z=x,X=-x,Y=-x,Z=-x,wide=false
       for(let i=0;i<p.length;i+=3){
         if(previous[i]===p[i]&&previous[i+1]===p[i+1]&&previous[i+2]===p[i+2])continue
         const a=Math.fround(previous[i]),b=Math.fround(previous[i+1]),c=Math.fround(previous[i+2])
         x=min(x,a);y=min(y,b);z=min(z,c)
         X=max(X,a);Y=max(Y,b);Z=max(Z,c)
+        // Once the changed box reaches the region limit in any axis a
+        // full refit is unavoidable (a body slider moves most of the
+        // skin), so stop scanning and resync previous in one copy.
+        if(X-x>=.5||Y-y>=.5||Z-z>=.5){wide=true;break}
         previous[i]=p[i];previous[i+1]=p[i+1];previous[i+2]=p[i+2]
       }
-      if(x===Infinity)return
-      if(X-x<.5&&Y-y<.5&&Z-z<.5)return refitRegion(0,x,y,z,X,Y,Z)
+      if(wide)previous.set(p)
+      else{
+        if(x===Infinity)return
+        if(X-x<.5&&Y-y<.5&&Z-z<.5)return refitRegion(0,x,y,z,X,Y,Z)
+      }
     }
     for(let node=count-1;node>=0;node--){
       const a=left[node],b=right[node]
-      if(a<=0)fit(node,-a,b)
+      if(a<=0)fitLeaf(node)
       else merge(node,a,b)
     }
   }
