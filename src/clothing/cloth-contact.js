@@ -1,5 +1,6 @@
 // Refittable triangle tree. Build in the posed frame, keep source indices and
 // draw order intact. Shared by body contact and lower layers.
+import {kernels,f32,u32} from '../body/kernels.js'
 const {min,max,sqrt}=Math
 const trees=new WeakMap()
 
@@ -50,10 +51,11 @@ function treeFor(surface){
   // re-reading shared corners on every refit. Min/max over the unique
   // set is identical to min/max over all corners.
   const leafIndex=new Int32Array(count).fill(-1)
-  const leafRanges=[0],leafVerts=[],seenMark=new Int32Array(p.length/3)
+  const leafRanges=[0],leafVerts=[],leafNodeList=[],seenMark=new Int32Array(p.length/3)
   for(let node=0;node<count;node++){
     if(left[node]>0)continue
     leafIndex[node]=leafRanges.length-1
+    leafNodeList.push(node)
     for(let i=-left[node];i<right[node];i++){
       const f=order[i]
       for(let k=0;k<3;k++){
@@ -64,6 +66,7 @@ function treeFor(surface){
     leafRanges.push(leafVerts.length)
   }
   const leafOffsets=Uint32Array.from(leafVerts),leafSpans=Uint32Array.from(leafRanges)
+  const leafNodes=Uint32Array.from(leafNodeList)
   function fitLeaf(node){
     const off=6*node,leaf=leafIndex[node]
     let x=Infinity,y=x,z=x,X=-x,Y=-x,Z=-x
@@ -97,6 +100,37 @@ function treeFor(surface){
     refitRegion(b,x,y,z,X,Y,Z)
     merge(node,a,b)
   }
+  // Rust/WASM bvh_refit (rust-kernels) for the full refit below: the
+  // body tree has ~49k nodes and a wide evaluate (body slider) refits
+  // all of them. Topology buffers are static, only positions are
+  // copied per call and bounds copied back; bounds are bit-identical
+  // to the JS loop (same min/max over the same unique leaf vertices).
+  // Small garment trees stay on JS, where the copies would dominate.
+  // Until the kernels finish loading the JS loop runs, the same
+  // pattern body evaluate uses; a failed WASM load still throws hard
+  // from kernels() instead of silently staying on JS.
+  let refitBuf=null
+  function refitWasm(){
+    if(count<8192)return false
+    const api=kernels()
+    if(!api?.bvh_refit)return false
+    if(!refitBuf){
+      refitBuf={pp:api.alloc(p.length),lop:api.alloc(leafOffsets.length),
+        lsp:api.alloc(leafSpans.length),lnp:api.alloc(leafNodes.length),
+        lp:api.alloc(count),rp:api.alloc(count),bp:api.alloc(6*count)}
+      u32(refitBuf.lop,leafOffsets.length).set(leafOffsets)
+      u32(refitBuf.lsp,leafSpans.length).set(leafSpans)
+      u32(refitBuf.lnp,leafNodes.length).set(leafNodes)
+      // Int32 topology through a Uint32 view keeps the bit pattern.
+      u32(refitBuf.lp,count).set(left.subarray(0,count))
+      u32(refitBuf.rp,count).set(right.subarray(0,count))
+    }
+    f32(refitBuf.pp,p.length).set(p)
+    api.bvh_refit(refitBuf.pp,refitBuf.lop,refitBuf.lsp,refitBuf.lnp,
+      refitBuf.lp,refitBuf.rp,refitBuf.bp,count,leafNodes.length)
+    bounds.set(f32(refitBuf.bp,6*count))
+    return true
+  }
   function refit(){
     if(previous){
       // A moving stitch normally affects a small patch of skin. The
@@ -120,6 +154,7 @@ function treeFor(surface){
         if(X-x<.5&&Y-y<.5&&Z-z<.5)return refitRegion(0,x,y,z,X,Y,Z)
       }
     }
+    if(refitWasm())return
     for(let node=count-1;node>=0;node--){
       const a=left[node],b=right[node]
       if(a<=0)fitLeaf(node)
