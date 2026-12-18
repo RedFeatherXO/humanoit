@@ -114,11 +114,25 @@ export function qualityPipeline(renderer){
     // quality (the old behaviour above 100 ms) made every panel click
     // pay for a second, even larger render and blocked the next input.
     // Stills and exports bypass this path and stay full quality.
-    if(pressure&&!dragging&&stats.cpuMs<=100){
-      let level=pressure
+    // Submission time alone lies on a software rasterizer: the CPU can
+    // queue a frame in milliseconds while the GPU needs seconds, and
+    // each refinement step then queues an even larger render behind
+    // it, blocking the next input. Only refine when the last frame
+    // demonstrably finished (fence signaled, GPU time small).
+    if(pressure&&!dragging&&stats.cpuMs<=100&&!stats.late&&(stats.gpuMs==null||stats.gpuMs<=25)){
+      let level=pressure,waits=0
       const step=()=>{
+        // Never queue a larger refinement render behind a frame the
+        // GPU has not finished: that backlog is what made the next
+        // panel click wait seconds. Poll the fence instead, and give
+        // up after ~2 s; the next interaction redraws anyway.
+        if(budget.busy()){
+          if(++waits<=8)delayed=setTimeout(step,250)
+          return
+        }
+        waits=0
         level--
-        request=requestAnimationFrame(()=>{if(level<=0)renderer.shadowMap.needsUpdate=true;paint(Math.max(0,level));if(level>0)delayed=setTimeout(step,120)})
+        request=requestAnimationFrame(()=>{if(level<=0)renderer.shadowMap.needsUpdate=true;paint(Math.max(0,level));budget.mark();if(level>0)delayed=setTimeout(step,120)})
       }
       delayed=setTimeout(step,145)
     }
@@ -160,7 +174,7 @@ export function qualityPipeline(renderer){
     // Temporal accumulation re-renders the whole scene per sample; only
     // start it when frames are actually cheap, not right after a slow
     // interactive frame.
-    const canAccumulate=f.bTemporalAA&&!camera.userData.dragging&&!pressure&&!still&&w*h<=6000000&&stats.cpuMs<40&&(stats.gpuMs==null||stats.gpuMs<25)
+    const canAccumulate=f.bTemporalAA&&!camera.userData.dragging&&!pressure&&!still&&w*h<=6000000&&stats.cpuMs<40&&!stats.late&&(stats.gpuMs==null||stats.gpuMs<25)
     if(frame.width!==w||frame.height!==h)valid=false
     frame.setSize(w,h)
     // Three replaces an attached DepthTexture on a render target resize.

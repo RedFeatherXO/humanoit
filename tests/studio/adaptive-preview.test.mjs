@@ -82,6 +82,39 @@ test('sparse timer and fence observations survive fast intervening submissions',
   }
 })
 
+test('an unsignaled fence proves GPU time submission time hides',()=>{
+  const c=pressureController()
+  // Fast submission, no timer result, but the fence was still
+  // unsignaled 2 s later: that frame blocked the GPU for seconds.
+  assert.equal(c.sample(2,null,true,2000),4)
+  const d=pressureController()
+  assert.equal(d.sample(2,null,true,60),3)
+  // A signaled fence with fast frames still earns quality back.
+  for(let i=0;i<240;i++)c.sample(2,3,false)
+  assert.equal(c.sample(1,6,false),0)
+})
+
+test('busy reports an unfinished GPU frame for refinement steps',()=>{
+  let signaled=false
+  const gl={getExtension:()=>null,getParameter:()=>false,getQuery:()=>null,
+    createQuery:()=>({}),beginQuery(){},endQuery(){},deleteQuery(){},
+    QUERY_RESULT_AVAILABLE:1,QUERY_RESULT:2,getQueryParameter:()=>true,
+    fenceSync:()=>({}),deleteSync(){},UNSIGNALED:1,
+    getSyncParameter:()=>signaled?0:1}
+  const stats={},budget=frameBudget({getContext:()=>gl},stats)
+  try{
+    assert.equal(budget.busy(),false)
+    budget.begin();budget.end(performance.now())
+    assert.equal(budget.busy(),true)
+    budget.mark()
+    assert.equal(budget.busy(),true)
+    signaled=true
+    assert.equal(budget.busy(),false)
+    budget.begin()
+    assert.equal(stats.late,false)
+  }finally{budget.dispose()}
+})
+
 test('the tear mip filters each layer in isolation and stops on release',async()=>{
   const pixels=Uint8Array.from({length:32},(_,i)=>i)
   assert.deepEqual(await tearMip(pixels,2),Uint8Array.of(6,7,8,9,22,23,24,25))
