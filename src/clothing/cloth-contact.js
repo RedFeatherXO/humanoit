@@ -261,10 +261,34 @@ function treeFor(surface){
     const x0=x+min(0,dx),x1=x+max(0,dx),y0=y+min(0,dy),y1=y+max(0,dy),z0=z+min(0,dz),z1=z+max(0,dz)
     let top=1,travel=1
     stack[0]=0
+    const idx=dx?1/dx:0,idy=dy?1/dy:0,idz=dz?1/dz:0
+    // With at most one motion component the AABB test above already
+    // decides segment/box overlap, so the slab test would be pure cost.
+    const slab=(dx?1:0)+(dy?1:0)+(dz?1:0)>1
     while(top){
       const node=stack[--top],off=6*node
       if(x1<bounds[off]||y1<bounds[off+1]||z1<bounds[off+2]||
         x0>bounds[off+3]||y0>bounds[off+4]||z0>bounds[off+5])continue
+      if(slab){
+        // Exact segment/box slab test: a hit point lies on the segment
+        // (plane/inward in [0,1]) and inside the node box, so a segment
+        // missing the box cannot hit any face in it. The segment AABB
+        // alone keeps many diagonal-motion nodes that this prunes.
+        let tmin=0,tmax=1
+        if(dx){let ta=(bounds[off]-x)*idx,tb=(bounds[off+3]-x)*idx
+          if(ta>tb){const t=ta;ta=tb;tb=t}
+          if(ta>tmin)tmin=ta;if(tb<tmax)tmax=tb}
+        else if(x<bounds[off]||x>bounds[off+3])continue
+        if(dy){let ta=(bounds[off+1]-y)*idy,tb=(bounds[off+4]-y)*idy
+          if(ta>tb){const t=ta;ta=tb;tb=t}
+          if(ta>tmin)tmin=ta;if(tb<tmax)tmax=tb}
+        else if(y<bounds[off+1]||y>bounds[off+4])continue
+        if(dz){let ta=(bounds[off+2]-z)*idz,tb=(bounds[off+5]-z)*idz
+          if(ta>tb){const t=ta;ta=tb;tb=t}
+          if(ta>tmin)tmin=ta;if(tb<tmax)tmax=tb}
+        else if(z<bounds[off+2]||z>bounds[off+5])continue
+        if(tmin>tmax+1e-9)continue
+      }
       const a=left[node],b=right[node]
       if(a>0){stack[top++]=a;stack[top++]=b;continue}
       for(let i=-a;i<b;i++){
