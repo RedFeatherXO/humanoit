@@ -128,7 +128,10 @@ const ctx={
     const preview=dragging?{...look,bodyEditing:true,
       fixedGround:ctx.tab==='Face'||ctx.tab==='Eyes'||ctx.tab==='Hands'&&!ctx.bodyPreview.fit}:look
     if(ctx.motion.dynamic&&ctx.motion.active)return ctx.motion.refresh()
-    if(dragging&&!ctx.footLift.active){
+    // Face/Eyes drags only move the head: garments sit below the neck and
+    // refit on release (the end draw), so skip the full-body delta loop
+    // and the clothing preview surface work on every drag frame.
+    if(dragging&&!ctx.footLift.active&&ctx.tab!=='Face'&&ctx.tab!=='Eyes'){
       const {base,delta}=ctx.bodyPreview
       for(let i=0;i<delta.length;i++)delta[i]=m.positions[i]-base[i]
       ctx.clothing.previewSurface(ctx.bodyPreview)

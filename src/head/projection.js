@@ -39,6 +39,9 @@ export function restoreHeadFrame(anchor,positions,rawProjection,initial,active){
     if(err<1e-9)break
   }
   const difference=m.map((x,i)=>x-rawProjection[i])
-  for(let i=0;i<now.length;i+=3)transform(positions,positions,i,difference,now,before)
+  if(difference.some(x=>x!==0))
+    for(let i=0;i<now.length;i+=3)
+      if(now[i]!==before[i]||now[i+1]!==before[i+1]||now[i+2]!==before[i+2])
+        transform(positions,positions,i,difference,now,before)
   return m
 }
