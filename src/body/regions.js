@@ -75,9 +75,15 @@ export function makeRegions(data) {
     const mouth = Math.hypot(x / 2.62, (y - lipY) / (y > lipY ? 0.65 : 0.77))
     map.mouth[j] = smooth(1.13, 0.8, mouth) * smooth(11.4, 13.15, z)
   }
-  const regions = Object.fromEntries(
-    names.map((name) => [name, Float32Array.from(baseIndex, (i) => map[name][i])])
-  )
+  // Plain loops, not Float32Array.from with a callback (iterator
+  // protocol per element; ~60x slower at body size, identical values).
+  const regions = {}
+  for (const name of names) {
+    const source = map[name]
+    const region = new Float32Array(baseIndex.length)
+    for (let i = 0; i < baseIndex.length; i++) region[i] = source[baseIndex[i]]
+    regions[name] = region
+  }
   return { map, regions }
 }
 

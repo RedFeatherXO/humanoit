@@ -131,7 +131,10 @@ function createBody(data) {
   const vertexCount = baseIndex.length
   const anchor = new Float32Array(vertexCount * 3)
   expand(base, baseIndex, anchor, 0.01)
-  const weldedIndices = Uint32Array.from(indices, (i) => baseIndex[i])
+  // Plain loops, not TypedArray.from with a callback (iterator
+  // protocol per element; ~60x slower at body size, identical values).
+  const weldedIndices = new Uint32Array(indices.length)
+  for (let i = 0; i < indices.length; i++) weldedIndices[i] = baseIndex[indices[i]]
   const skinIndices = new Uint16Array(4 * vertexCount)
   const skinWeights = new Float32Array(4 * vertexCount)
   for (let i = 0; i < vertexCount; i++) {
@@ -145,8 +148,12 @@ function createBody(data) {
   }
   const { map, regions } = makeRegions(data)
   const forefoot = makeForefoot(base)
-  regions.toeGrooves = Float32Array.from(baseIndex, (i) => forefoot.groove[i])
-  regions.toenails = Float32Array.from(baseIndex, (i) => forefoot.nail[i])
+  regions.toeGrooves = new Float32Array(vertexCount)
+  regions.toenails = new Float32Array(vertexCount)
+  for (let i = 0; i < vertexCount; i++) {
+    regions.toeGrooves[i] = forefoot.groove[baseIndex[i]]
+    regions.toenails[i] = forefoot.nail[baseIndex[i]]
+  }
   const landmarks = makeLandmarks(anchor)
   const rigControls = describeRig(data)
   const sole = []
@@ -154,7 +161,8 @@ function createBody(data) {
   const crownList = []
   for (let i = 1; i < base.length; i += 3) if (base[i] > 155) crownList.push(i)
   const crown = Uint32Array.from(crownList)
-  const baseIndex3 = Uint32Array.from(baseIndex, (i) => 3 * i)
+  const baseIndex3 = new Uint32Array(vertexCount)
+  for (let i = 0; i < vertexCount; i++) baseIndex3[i] = 3 * baseIndex[i]
   const state = createRig(data)
   const { alignLips, fair } = makeFairing(data, weldedIndices)
   const m = resultBuffers(vertexCount)

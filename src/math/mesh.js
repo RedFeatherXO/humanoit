@@ -89,16 +89,23 @@ export function extent(pos,axis=1) {
   return [lo,hi]
 }
 export function topology(n,triangles){
-  // Two neighbors per incident face, kept in winding order.
+  // Two neighbors per incident face, kept in winding order. Counting
+  // per triangle (not per corner) and writing through explicit cursor
+  // locals keeps the output identical and measured faster at body size.
   const offsets=new Uint32Array(n+1)
-  for (let k=0;k<triangles.length;k++) offsets[triangles[k]+1]+=2
+  for(let i=0;i<triangles.length;i+=3){
+    offsets[triangles[i]+1]+=2
+    offsets[triangles[i+1]+1]+=2
+    offsets[triangles[i+2]+1]+=2
+  }
   for (let i=1;i<=n;i++) offsets[i]+=offsets[i-1]
-  const neighbors=new Uint32Array(offsets[n]),cursor=offsets.slice()
+  const neighbors=new Uint32Array(offsets[n])
+  const cursor=new Uint32Array(offsets.subarray(0,n))
   for(let i=0;i<triangles.length;i+=3) {
     const a=triangles[i],b=triangles[i+1],c=triangles[i+2]
-    neighbors[cursor[a]++]=b;neighbors[cursor[a]++]=c
-    neighbors[cursor[b]++]=c;neighbors[cursor[b]++]=a
-    neighbors[cursor[c]++]=a;neighbors[cursor[c]++]=b
+    let ca=cursor[a];neighbors[ca]=b;neighbors[ca+1]=c;cursor[a]=ca+2
+    let cb=cursor[b];neighbors[cb]=c;neighbors[cb+1]=a;cursor[b]=cb+2
+    let cc=cursor[c];neighbors[cc]=a;neighbors[cc+1]=b;cursor[c]=cc+2
   }
   return {offsets,neighbors}
 }

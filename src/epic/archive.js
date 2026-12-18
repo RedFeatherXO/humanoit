@@ -30,9 +30,23 @@ export async function readEpic({bytes,onProgress=()=>{}}={}) {
     indices[j+3]=quads[i+flip];indices[j+4]=quads[i+2];indices[j+5]=quads[i+3]
   }
   data.indices=indices
-  data.triangles=Uint32Array.from(indices,i=>baseIndex[i])
-  data.anchor=Float32Array.from(base,x=>x*.01)
-  data.regions=Object.fromEntries(regionNames.map((name,i)=>[name,Float32Array.from(data.masks.subarray(i*vertexCount,(i+1)*vertexCount),w=>w/255)]))
+  // Plain loops, not TypedArray.from with a callback: the callback form
+  // goes through the iterator protocol per element and measured ~60x
+  // slower than these loops at body size (synthetic, Node), which put
+  // hundreds of ms on every archive load for identical values.
+  const triangles=new Uint32Array(indices.length)
+  for(let i=0;i<indices.length;i++)triangles[i]=baseIndex[indices[i]]
+  data.triangles=triangles
+  const anchor=new Float32Array(base.length)
+  for(let i=0;i<base.length;i++)anchor[i]=base[i]*.01
+  data.anchor=anchor
+  data.regions={}
+  for(let k=0;k<regionNames.length;k++){
+    const mask=data.masks.subarray(k*vertexCount,(k+1)*vertexCount)
+    const region=new Float32Array(vertexCount)
+    for(let i=0;i<vertexCount;i++)region[i]=mask[i]/255
+    data.regions[regionNames[k]]=region
+  }
   data.topology=topology(vertexCount,data.triangles)
   Object.assign(data,applySkin4(data))
   onProgress(.95)
