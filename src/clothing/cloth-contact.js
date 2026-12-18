@@ -119,14 +119,15 @@ function treeFor(surface){
       bounds[6*node+3+k]=max(bounds[6*a+3+k],bounds[6*b+3+k])
     }
   }
-  function refitRegion(node,x,y,z,X,Y,Z){
+  function refitRegion(node,x,y,z,X,Y,Z,visited){
     const off=node*6
     if(bounds[off]>X||bounds[off+1]>Y||bounds[off+2]>Z||
       bounds[off+3]<x||bounds[off+4]<y||bounds[off+5]<z)return
+    if(visited)visited.push(node)
     const a=left[node],b=right[node]
     if(a<=0){fitLeaf(node);return}
-    refitRegion(a,x,y,z,X,Y,Z)
-    refitRegion(b,x,y,z,X,Y,Z)
+    refitRegion(a,x,y,z,X,Y,Z,visited)
+    refitRegion(b,x,y,z,X,Y,Z,visited)
     merge(node,a,b)
   }
   // Rust/WASM bvh_refit (rust-kernels) for the full refit below: the
@@ -138,14 +139,15 @@ function treeFor(surface){
   // Until the kernels finish loading the JS loop runs, the same
   // pattern body evaluate uses; a failed WASM load still throws hard
   // from kernels() instead of silently staying on JS.
-  let refitBuf=null,wasmCurrent=false
+  let refitBuf=null,wasmCurrent=false,wasmPrevCurrent=false,wasmBoundsSynced=false
   function ensureRefitBuf(api){
     if(refitBuf)return refitBuf
     refitBuf={pp:api.alloc(p.length),lop:api.alloc(leafOffsets.length),
       lsp:api.alloc(leafSpans.length),lip:api.alloc(count),
       lp:api.alloc(count),rp:api.alloc(count),bp:api.alloc(6*count),
       op:api.alloc(order.length),ip:api.alloc(t.length),
-      outp:api.bvh_closest?api.alloc_f64(8):0,outView:null}
+      prevp:previous?api.alloc(p.length):0,
+      outp:(api.bvh_closest||api.bvh_changed_box)?api.alloc_f64(8):0,outView:null}
     u32(refitBuf.lop,leafOffsets.length).set(leafOffsets)
     u32(refitBuf.lsp,leafSpans.length).set(leafSpans)
     u32(refitBuf.lip,count).set(leafIndex.subarray(0,count))
@@ -156,22 +158,77 @@ function treeFor(surface){
     u32(refitBuf.ip,t.length).set(t)
     return refitBuf
   }
-  function refitWasm(){
+  function refitWasm(positionsCopied){
     if(count<8192)return false
     const api=kernels()
     if(!api?.bvh_refit)return false
     ensureRefitBuf(api)
-    f32(refitBuf.pp,p.length).set(p)
+    if(!positionsCopied)f32(refitBuf.pp,p.length).set(p)
     api.bvh_refit(refitBuf.pp,refitBuf.lop,refitBuf.lsp,refitBuf.lip,
       refitBuf.lp,refitBuf.rp,refitBuf.bp,count)
     bounds.set(f32(refitBuf.bp,6*count))
     // Positions and bounds in WASM memory now match this frame, so
-    // closest() can run there too until a JS region refit moves on.
+    // closest() and sweep() can run there too.
     wasmCurrent=!!api.bvh_closest
+    wasmBoundsSynced=true
     return true
   }
   function refit(){
     if(previous){
+      // Rust/WASM bvh_changed_box (rust-kernels) for the scan below on
+      // the big skin tree: it cost ~0.3-0.45ms of JS per refit even
+      // when nothing moved, while copying positions in (~0.03ms) also
+      // leaves them resident for bvh_refit/closest/sweep. A small
+      // patch then only needs its recomputed node bounds patched into
+      // WASM memory to keep queries there, instead of invalidating
+      // them back to the JS loops. Bounds and query results are
+      // unchanged: same changed box, same region refit, same values
+      // copied. Small trees and the time until the kernels load keep
+      // the JS scan; wasmPrevCurrent tracks whether the resident
+      // previous frame still matches `previous` after any JS path.
+      if(count>=8192){
+        const api=kernels()
+        if(api?.bvh_changed_box&&api.bvh_refit){
+          ensureRefitBuf(api)
+          const buf=refitBuf
+          if(!wasmPrevCurrent){
+            f32(buf.prevp,p.length).set(previous)
+            wasmPrevCurrent=true
+          }
+          f32(buf.pp,p.length).set(p)
+          const code=api.bvh_changed_box(buf.pp,buf.prevp,p.length/3,buf.outp)
+          if(code===0){
+            if(!wasmCurrent){
+              f32(buf.bp,6*count).set(bounds.subarray(0,6*count))
+              wasmCurrent=!!api.bvh_closest
+              wasmBoundsSynced=true
+            }
+            return
+          }
+          previous.set(p)
+          if(code===2){refitWasm(true);return}
+          if(!buf.outView||buf.outView.buffer!==api.memory.buffer)
+            buf.outView=new Float64Array(api.memory.buffer,buf.outp,8)
+          const o=buf.outView,visited=[]
+          refitRegion(0,o[0],o[1],o[2],o[3],o[4],o[5],visited)
+          const wb=f32(buf.bp,6*count)
+          // Patching only the visited nodes needs the resident bounds
+          // to have been in sync before this frame; otherwise (first
+          // refit is a small patch, or a JS refit ran while the
+          // kernels loaded) copy them all once.
+          if(!wasmBoundsSynced)wb.set(bounds.subarray(0,6*count))
+          else for(const node of visited){
+            const off=6*node
+            wb[off]=bounds[off];wb[off+1]=bounds[off+1];wb[off+2]=bounds[off+2]
+            wb[off+3]=bounds[off+3];wb[off+4]=bounds[off+4];wb[off+5]=bounds[off+5]
+          }
+          wasmCurrent=!!api.bvh_closest
+          wasmBoundsSynced=true
+          return
+        }
+      }
+      wasmPrevCurrent=false
+      wasmBoundsSynced=false
       // A moving stitch normally affects a small patch of skin. The
       // previous coordinates identify every leaf that can have changed,
       // even when vertices have travelled outside their old bounds.
@@ -195,6 +252,7 @@ function treeFor(surface){
     }
     if(refitWasm())return
     wasmCurrent=false
+    wasmBoundsSynced=false
     for(let node=count-1;node>=0;node--){
       const a=left[node],b=right[node]
       if(a<=0)fitLeaf(node)
@@ -210,6 +268,7 @@ function treeFor(surface){
   // every triangle corner is in offsets, and the region/full choice
   // uses the same previous-coordinate box refit() computes.
   function refitFrom(source,offsets){
+    wasmPrevCurrent=false
     let x=Infinity,y=x,z=x,X=-x,Y=-x,Z=-x
     for(let j=0;j<offsets.length;j++){
       const k=offsets[j]
@@ -243,11 +302,12 @@ function treeFor(surface){
           refitBuf.lp,refitBuf.rp,refitBuf.bp,count)
         bounds.set(f32(refitBuf.bp,6*count))
         wasmCurrent=!!api.bvh_closest
+        wasmBoundsSynced=true
         return
       }
     }
     if(previous&&x===Infinity)return
-    if(previous&&X-x<.5&&Y-y<.5&&Z-z<.5){wasmCurrent=false;return refitRegion(0,x,y,z,X,Y,Z)}
+    if(previous&&X-x<.5&&Y-y<.5&&Z-z<.5){wasmCurrent=false;wasmBoundsSynced=false;return refitRegion(0,x,y,z,X,Y,Z)}
     if(refitWasm())return
     wasmCurrent=false
     for(let node=count-1;node>=0;node--){
@@ -269,7 +329,7 @@ function treeFor(surface){
     // arithmetic and shared-edge tie-breaking to the JS loop below, on
     // the positions/bounds the last wide refit left in WASM memory.
     // Excluded-vertex queries and frames refitted only in JS (small
-    // patch, small tree, kernels still loading) stay on the JS loop.
+    // tree, kernels still loading) stay on the JS loop.
     if(wasmCurrent&&!exclude){
       const api=kernels(),buf=refitBuf
       const face=api.bvh_closest(buf.pp,buf.bp,buf.lp,buf.rp,buf.op,buf.ip,
@@ -439,6 +499,7 @@ function treeFor(surface){
       refitBuf.lp,refitBuf.rp,refitBuf.bp,count)
     bounds.set(f32(refitBuf.bp,6*count))
     wasmCurrent=!!api.bvh_closest
+    wasmBoundsSynced=true
   }
   tree={refit,refitFrom,closest,sweep,syncWasm,positions:p,triangles:t,count:t.length}
   trees.set(surface,tree)

@@ -504,3 +504,53 @@ pub extern "C" fn bvh_sweep(pos:*const f32,bounds:*const f32,left:*const i32,rig
         travel
     }
 }
+
+// Changed-vertex scan of cloth contact (src/clothing/cloth-contact.js
+// refit()): compare the posed positions against the previous frame,
+// box the previous coordinates of every moved vertex and resync prev
+// to pos. Was a JS loop over all ~75k skin vertices on every refit
+// without a pose version (~0.3-0.45ms synthetic), even when nothing
+// or only a stitch patch moved; positions are copied in once and the
+// same copy then serves bvh_refit (wide) or closest/sweep (small).
+// Returns 0 = unchanged, 1 = small (box in out[0..6] as f64
+// x,y,z,X,Y,Z), 2 = wide (box reached the 0.5 region limit, or a
+// previous coordinate was NaN, which the JS scan also turned into a
+// full refit through its NaN box). prev ends equal to pos in every
+// case, exactly like the JS scan leaves `previous`.
+#[no_mangle]
+pub extern "C" fn bvh_changed_box(pos:*const f32,prev:*mut f32,verts:usize,out:*mut f64)->u32{
+    unsafe{
+        let (mut x,mut y,mut z)=(f64::INFINITY,f64::INFINITY,f64::INFINITY);
+        let (mut xx,mut yy,mut zz)=(f64::NEG_INFINITY,f64::NEG_INFINITY,f64::NEG_INFINITY);
+        let mut changed=false;
+        for v in 0..verts{
+            let i=3*v;
+            // Bitwise compare first: -0 vs 0 counts as moved (the box
+            // then just includes that vertex), a staying NaN counts as
+            // unchanged (its leaf bounds already ignore it). Both keep
+            // the resulting bounds identical to the JS scan.
+            if (pos.add(i) as *const u64).read_unaligned()==(prev.add(i) as *const u64).read_unaligned()
+                &&*(pos.add(i+2) as *const u32)==*(prev.add(i+2) as *const u32){continue}
+            let (a,b,c)=(*prev.add(i),*prev.add(i+1),*prev.add(i+2));
+            let (pa,pb,pc)=(*pos.add(i),*pos.add(i+1),*pos.add(i+2));
+            changed=true;
+            if a.is_nan()||b.is_nan()||c.is_nan(){
+                std::ptr::copy_nonoverlapping(pos,prev,3*verts);
+                return 2;
+            }
+            let (a,b,c)=(a as f64,b as f64,c as f64);
+            if a<x{x=a} if a>xx{xx=a}
+            if b<y{y=b} if b>yy{yy=b}
+            if c<z{z=c} if c>zz{zz=c}
+            if xx-x>=0.5||yy-y>=0.5||zz-z>=0.5{
+                std::ptr::copy_nonoverlapping(pos,prev,3*verts);
+                return 2;
+            }
+            *prev.add(i)=pa;*prev.add(i+1)=pb;*prev.add(i+2)=pc;
+        }
+        if !changed{return 0}
+        *out=x;*out.add(1)=y;*out.add(2)=z;
+        *out.add(3)=xx;*out.add(4)=yy;*out.add(5)=zz;
+        1
+    }
+}
