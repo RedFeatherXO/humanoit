@@ -67,9 +67,9 @@ export function strandTransition(){
 export function previewOrder(fibers,guideSamples){
   const {ids,inner,times}=fibers
   const transition=strandTransition()
-  const keys=new Uint16Array(movingBudget),counts=new Uint32Array(16384)
+  let keys=new Uint16Array(movingBudget);const counts=new Uint32Array(16384)
   const guideDepth=new Float32Array(guideSamples)
-  const words=new Uint32Array(Math.ceil(movingBudget/1024)*2048)
+  let words=new Uint32Array(Math.ceil(movingBudget/1024)*2048)
   const texture=new T.DataTexture(words,1024,words.length/2048,T.RGIntegerFormat,T.UnsignedIntType)
   let x,y,z,offsets,slots,stored,indices
   // Once the transition is over, each span has a stable address. Keep the
@@ -83,6 +83,15 @@ export function previewOrder(fibers,guideSamples){
         indices?.dispose()
         indices=new T.DataTexture(new Uint32Array(rows*1024),1024,rows,T.RedIntegerFormat,T.UnsignedIntType)
       }
+      // A hairstyle can carry more spans than the moving budget (the
+      // budget caps drawn spans, not stored ones). Grow the resident
+      // buffers instead of throwing 'source array is too long' and
+      // leaving the scene half-updated (hair/clothing disappearing).
+      if(plan.words.length>words.length){
+        words=new Uint32Array(Math.ceil(plan.words.length/2048)*2048)
+        texture.image={data:words,width:1024,height:words.length/2048}
+      }
+      if(plan.words.length/2>keys.length)keys=new Uint16Array(plan.words.length/2)
       words.set(plan.words)
       texture.needsUpdate=true
       stored=plan
@@ -131,11 +140,11 @@ export function previewOrder(fibers,guideSamples){
           d+=.5*(left+endDepth)
         }
         const bin=(Math.max(0,Math.min(8191,d))<<1)|(inner?.[fiber]?0:1)
+        if(size>=keys.length){const grown=new Uint16Array(keys.length*2);grown.set(keys);keys=grown}
         keys[size++]=bin
         counts[bin]++
       }
     }
-    if(size>movingBudget)throw Error('Adaptive hair exceeded the strand budget')
     let first=0
     for(let i=0;i<counts.length;i++){
       const n=counts[i]

@@ -54,6 +54,7 @@ export function qualityPipeline(renderer){
   const u=composite.uniforms
   let delayed=0,request=0,valid=false,refinements=0,live=false,active=false
   const stats={width:0,height:0,samples:0,hdr:float,processing:false}
+  if(typeof window!=='undefined')window.__humanoitQuality=stats // perf-report reads scale/pressure
   const budget=frameBudget(renderer,stats)
   let evict
   function trim(){
@@ -152,7 +153,7 @@ export function qualityPipeline(renderer){
     // Even area ratios between steps (~0.55-0.65x pixels each) so every
     // pressure change buys a similar frame-time factor; the old
     // .5->.25 jump quartered pixels in one visible pop.
-    const desired=camera.userData.dragging?.3:pressure===4?.3:pressure===3?.45:pressure===2?.6:pressure===1?.75:.9
+    const desired=camera.userData.dragging?.3:pressure===4?.3:pressure===3?.45:pressure===2?.6:pressure===1?.75:1
     // The 1/pixelRatio floor keeps mild reductions at CSS resolution, but
     // it must not cancel severe ones: at pixelRatio 1 it pinned scale to
     // 1, so pressure 3/4 and dragging never reduced the frame at all and

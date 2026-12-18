@@ -46,8 +46,8 @@ test('only sustained work changes the budget, and quiet frames recover it',()=>{
   assert.equal(c.sample(25,2,false),2)
   for(let i=0;i<120;i++)c.sample(1,null,false)
   assert.equal(c.sample(1,null,false),0)
-  for(let i=0;i<12;i++)c.sample(1,10,false)
-  assert.equal(c.sample(1,7,false),3)
+  for(let i=0;i<12;i++)c.sample(1,20,false)
+  assert.equal(c.sample(1,20,false),3)
   for(let i=0;i<180;i++)c.sample(2,4,false)
   assert.equal(c.sample(1,6,false),0)
 })
@@ -169,10 +169,10 @@ test('motion bounds enclose all interpolated points even as extrema exchange sid
 
 test('only sustained GPU overload can use the final HiDPI reduction',()=>{
   const c=pressureController()
-  for(let i=0;i<60;i++)c.sample(13,null,false)
-  assert.equal(c.sample(13,null,false),3)
-  for(let i=0;i<8;i++)c.sample(2,12,false)
-  assert.equal(c.sample(2,11,false),4)
+  for(let i=0;i<60;i++)c.sample(20,null,false)
+  assert.equal(c.sample(20,null,false),3)
+  for(let i=0;i<8;i++)c.sample(2,20,false)
+  assert.equal(c.sample(2,20,false),4)
   for(let i=0;i<240;i++)c.sample(2,3,false)
   assert.equal(c.sample(2,6,false),0)
 })
@@ -262,4 +262,11 @@ test('camera-only indices are restored after each group and never used for shado
   detail.dispose()
   assert.equal(detail.stats.bytes,0)
   assert.ok(worker.closed)
+})
+
+test('ordinary 10ms frames earn full quality back',()=>{
+  const c=pressureController()
+  let p=2
+  for(let i=0;i<100;i++)p=c.sample(10,10,null)
+  assert.equal(p,0)
 })

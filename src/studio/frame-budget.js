@@ -10,7 +10,7 @@ export function pressureController(){
       // Timer queries and fences are issued every third frame. A fast
       // submission between observations says nothing about GPU headroom.
       // CPU overruns still count immediately, even without a GPU result.
-      if(gpu==null&&late==null&&cpu<=8.1)return pressure
+      if(gpu==null&&late==null&&cpu<=16)return pressure
       // A fence still unsignaled when the next frame begins proves the
       // GPU needed at least that long, however fast submission was.
       // On a software rasterizer the timer query may report late or
@@ -19,10 +19,10 @@ export function pressureController(){
       // Reserve the last step for sustained GPU overload on HiDPI
       // displays. A shader compile or CPU-only edit must not trigger it.
       if(pressure===3&&gpu!=null){
-        severe=gpu>9.5?severe+1:Math.max(0,severe-1)
+        severe=gpu>16?severe+1:Math.max(0,severe-1)
         if(severe>=8){pressure=4;severe=0}
       }else if(pressure!==3)severe=0
-      if(late||ms>8.1){
+      if(late||ms>16){
         under=0
         // A frame that blocks for a quarter second or more (software
         // rasterizer, very slow GPU) must reach the final reduction at
@@ -34,7 +34,7 @@ export function pressureController(){
         // evidence; sparse clicks would otherwise never raise pressure.
         else if(ms>50&&pressure<3){pressure=Math.min(3,pressure+2);over=0}
         else if(++over>=4){if(pressure<3)pressure++;over=0}
-      }else if(ms<5.8){
+      }else if(ms<12){
         over=Math.max(0,over-1)
         if(++under>=20){pressure=Math.max(0,pressure-1);under=0}
       }else{under=0;over=Math.max(0,over-1)}
