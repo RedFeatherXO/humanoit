@@ -115,6 +115,31 @@ test('busy reports an unfinished GPU frame for refinement steps',()=>{
   }finally{budget.dispose()}
 })
 
+test('settled only proves a fenced frame that actually finished',()=>{
+  let signaled=false
+  const gl={getExtension:()=>null,getParameter:()=>false,getQuery:()=>null,
+    createQuery:()=>({}),beginQuery(){},endQuery(){},deleteQuery(){},
+    QUERY_RESULT_AVAILABLE:1,QUERY_RESULT:2,getQueryParameter:()=>true,
+    fenceSync:()=>({}),deleteSync(){},UNSIGNALED:1,
+    getSyncParameter:()=>signaled?0:1}
+  const stats={},budget=frameBudget({getContext:()=>gl},stats)
+  try{
+    // Nothing submitted yet is not proof the device is fast.
+    assert.equal(budget.settled(),false)
+    budget.begin();budget.end(performance.now())
+    assert.equal(budget.settled(),false)
+    signaled=true
+    assert.equal(budget.settled(),true)
+  }finally{budget.dispose()}
+  // Without fence support, callers fall back to their CPU gates.
+  // A refinement paint that blocked for seconds teaches the controller
+  // even though the reduced submission before it was cheap.
+  assert.equal(budget.note(10000),4)
+  const bare={...gl,fenceSync:undefined}
+  const fallback=frameBudget({getContext:()=>bare},{})
+  try{assert.equal(fallback.settled(),true)}finally{fallback.dispose()}
+})
+
 test('the tear mip filters each layer in isolation and stops on release',async()=>{
   const pixels=Uint8Array.from({length:32},(_,i)=>i)
   assert.deepEqual(await tearMip(pixels,2),Uint8Array.of(6,7,8,9,22,23,24,25))

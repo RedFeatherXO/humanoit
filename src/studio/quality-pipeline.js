@@ -119,20 +119,29 @@ export function qualityPipeline(renderer){
     // each refinement step then queues an even larger render behind
     // it, blocking the next input. Only refine when the last frame
     // demonstrably finished (fence signaled, GPU time small).
-    if(pressure&&!dragging&&stats.cpuMs<=100&&!stats.late&&(stats.gpuMs==null||stats.gpuMs<=25)){
-      let level=pressure,waits=0
+    if(pressure&&pressure<4&&!dragging&&stats.cpuMs<=100&&!stats.late&&(stats.gpuMs==null||stats.gpuMs<=25)){
+      let level=pressure
       const step=()=>{
-        // Never queue a larger refinement render behind a frame the
-        // GPU has not finished: that backlog is what made the next
-        // panel click wait seconds. Poll the fence instead, and give
-        // up after ~2 s; the next interaction redraws anyway.
-        if(budget.busy()){
-          if(++waits<=8)delayed=setTimeout(step,250)
-          return
-        }
-        waits=0
+        // Only refine behind a frame that demonstrably finished within
+        // the step interval. Waiting for a slow frame and then queueing
+        // an even larger one behind it turned every panel click into a
+        // multi-second main-thread block on software rasterizers: the
+        // reduced frame is the honest quality for such a device, and
+        // the next interaction redraws at the learned pressure anyway.
+        if(!budget.settled())return
         level--
-        request=requestAnimationFrame(()=>{if(level<=0)renderer.shadowMap.needsUpdate=true;paint(Math.max(0,level));budget.mark();if(level>0)delayed=setTimeout(step,120)})
+        request=requestAnimationFrame(()=>{
+          if(level<=0)renderer.shadowMap.needsUpdate=true
+          // On a software rasterizer the submission itself blocks for
+          // seconds and the fence is already signaled afterwards, so
+          // settled() alone cannot stop the chain. Time the paint,
+          // feed it back as the frame cost the next draw samples, and
+          // never schedule a larger step behind an expensive one.
+          const started=performance.now()
+          paint(Math.max(0,level));budget.mark()
+          stats.cpuMs=performance.now()-started;budget.note(stats.cpuMs)
+          if(level>0&&stats.cpuMs<=100)delayed=setTimeout(step,120)
+        })
       }
       delayed=setTimeout(step,145)
     }
@@ -140,7 +149,7 @@ export function qualityPipeline(renderer){
   function renderScene(scene,camera,orbit,look,still,pressure,output){
     const profile=currentQuality(look?.quality)
     const canvas=renderer.domElement
-    const desired=camera.userData.dragging?.35:pressure===4?.4:pressure===3?.5:pressure===2?.65:pressure===1?.8:.9
+    const desired=camera.userData.dragging?.35:pressure===4?.25:pressure===3?.5:pressure===2?.65:pressure===1?.8:.9
     // The 1/pixelRatio floor keeps mild reductions at CSS resolution, but
     // it must not cancel severe ones: at pixelRatio 1 it pinned scale to
     // 1, so pressure 3/4 and dragging never reduced the frame at all and
@@ -259,6 +268,7 @@ export function qualityPipeline(renderer){
       }
     }
     function step(){
+      if(refinements>1&&!budget.settled())return
       // Seed history only once the camera actually settles. An interactive
       // frame never writes or samples either full-size history buffer.
       if(refinements===1){
@@ -267,13 +277,23 @@ export function qualityPipeline(renderer){
         resolve.uniforms.weight.value=1
         try{pass(resolve,buffer[0])}finally{renderer.setRenderTarget(output)}
       }
+      const started=performance.now()
       sample()
-      if(refinements<sceneSamples.length)request=requestAnimationFrame(step)
+      budget.mark()
+      stats.cpuMs=performance.now()-started;budget.note(stats.cpuMs)
+      if(refinements<sceneSamples.length&&stats.cpuMs<=100)request=requestAnimationFrame(step)
     }
     sample()
     // Restart on motion. Never accumulate a stale silhouette across a rig
     // edit or camera cut. The first frame is always referenceable on its own.
-    if(canAccumulate)delayed=setTimeout(()=>{request=requestAnimationFrame(step)},155)
+    // cpuMs/gpuMs above describe earlier frames, not this one: re-check
+    // the fence when accumulation would start, and before every extra
+    // sample, so a frame that is still rendering seconds later never
+    // gets two more full scene renders queued behind it.
+    if(canAccumulate)delayed=setTimeout(()=>{
+      if(!still&&!budget.settled())return
+      request=requestAnimationFrame(step)
+    },155)
   }
   function dispose(){
     cancel()

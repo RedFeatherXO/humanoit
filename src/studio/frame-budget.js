@@ -101,9 +101,25 @@ export function frameBudget(renderer,stats){
   function busy(){
     return fence?gl.getSyncParameter(fence,gl.SYNC_STATUS)===gl.UNSIGNALED:false
   }
+  // Has the last submitted frame demonstrably finished? Unlike !busy(),
+  // this is false before any frame was fenced, so callers cannot treat
+  // "nothing submitted yet" as proof the device is fast. Without fence
+  // support there is no proof either way; fall back to the CPU gates.
+  function settled(){
+    if(!gl.fenceSync)return true
+    return !!fence&&gl.getSyncParameter(fence,gl.SYNC_STATUS)!==gl.UNSIGNALED
+  }
+  // Refinement and accumulation paints happen outside begin/end, but
+  // their cost is frame cost all the same: without feeding it back, the
+  // controller only ever sees the cheap reduced submission and keeps
+  // scheduling larger renders behind it.
+  function note(cpuMs){
+    pressure=controller.sample(cpuMs,null,false)
+    return pressure
+  }
   function dispose(){
     if(fence)gl.deleteSync(fence)
     for(const q of [...pool,...pending])gl.deleteQuery(q)
   }
-  return {begin,end,busy,mark,dispose}
+  return {begin,end,busy,settled,mark,note,dispose}
 }
