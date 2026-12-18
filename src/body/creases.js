@@ -1,4 +1,5 @@
 import { smooth } from './regions.js'
+import { kernels, f32, u32 } from './kernels.js'
 
 // The high-resolution MHR scan has compressible creases on its canonical
 // mesh. A fairing pass works on the welded topology before any UV seams are
@@ -55,6 +56,36 @@ export function makeFairing({ base, weights, jointIds }, triangles) {
   const articulated = active.flatMap((v, i) => (fold[v] ? [[i, fold[v]]] : []))
   for (let i = 0; i < active.length; i++) offsets[i + 1] = offsets[i] + links[active[i]].length
   const temp = new Float32Array(3 * active.length)
+  // Rust/WASM fair_passes (rust-kernels): the 18 Jacobi passes below as
+  // one kernel call instead of a scattered JS loop over the active
+  // vertices, up to twice per body evaluate. Index buffers are static
+  // and allocated once; only blends change per call. Until the kernels
+  // finish loading the JS passes run, the same pattern finish() in
+  // index.js uses; a failed WASM load still throws hard from kernels().
+  let fairBuf = null
+  const fairWasm = (vertices, passes) => {
+    const api = kernels()
+    if (!api?.fair_passes) return false
+    if (!fairBuf || fairBuf.len !== vertices.length) {
+      fairBuf = {
+        len: vertices.length,
+        vp: api.alloc(vertices.length),
+        ip: api.alloc(indices.length),
+        cp: api.alloc(coords.length),
+        op: api.alloc(offsets.length),
+        bp: api.alloc(blends.length),
+        tp: api.alloc(temp.length),
+      }
+      u32(fairBuf.ip, indices.length).set(indices)
+      u32(fairBuf.cp, coords.length).set(coords)
+      u32(fairBuf.op, offsets.length).set(offsets)
+    }
+    f32(fairBuf.vp, vertices.length).set(vertices)
+    f32(fairBuf.bp, blends.length).set(blends)
+    api.fair_passes(fairBuf.vp, fairBuf.ip, fairBuf.cp, fairBuf.op, fairBuf.bp, fairBuf.tp, indices.length, passes)
+    vertices.set(f32(fairBuf.vp, vertices.length))
+    return true
+  }
   function alignLips(shape) {
     for (const [i, v] of lipShift) shape[i] += v
   }
@@ -69,6 +100,7 @@ export function makeFairing({ base, weights, jointIds }, triangles) {
           : smooth(0.3, 0.91, -params[k])
       blends[i] = mask[active[i]] * flex
     }
+    if (fairWasm(vertices, passes)) return
     for (let pass = 0; pass < passes; pass++) {
       for (let i = 0; i < indices.length; i++) {
         const start = offsets[i],

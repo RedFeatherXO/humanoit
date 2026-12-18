@@ -171,3 +171,37 @@ pub extern "C" fn finish_expand(pos:*const f32,tri:*const u32,tri_count:usize,ba
         }
     }
 }
+
+// Crease fairing passes of body evaluate() (src/body/creases.js fair()):
+// 18 Jacobi smoothing passes over the active (masked) vertices, each
+// blended towards the mean of its welded neighbours. Was a scattered
+// JS loop over thousands of active vertices, run up to twice per
+// evaluate; indices/coords/offsets are static, only blends change.
+#[no_mangle]
+pub extern "C" fn fair_passes(verts:*mut f32,indices:*const u32,coords:*const u32,offsets:*const u32,blends:*const f32,temp:*mut f32,active:usize,passes:usize){
+    unsafe{
+        for _ in 0..passes{
+            for i in 0..active{
+                let start=*offsets.add(i) as usize;
+                let end=*offsets.add(i+1) as usize;
+                let j=*indices.add(i) as usize;
+                let (mut x,mut y,mut z)=(0.0f32,0.0f32,0.0f32);
+                for k in start..end{
+                    let a=*coords.add(k) as usize;
+                    x+=*verts.add(a);y+=*verts.add(a+1);z+=*verts.add(a+2);
+                }
+                let w=*blends.add(i);
+                let r=if end>start{w/((end-start) as f32)}else{0.0};
+                *temp.add(3*i)=*verts.add(j)*(1.0-w)+x*r;
+                *temp.add(3*i+1)=*verts.add(j+1)*(1.0-w)+y*r;
+                *temp.add(3*i+2)=*verts.add(j+2)*(1.0-w)+z*r;
+            }
+            for i in 0..active{
+                let j=*indices.add(i) as usize;
+                *verts.add(j)=*temp.add(3*i);
+                *verts.add(j+1)=*temp.add(3*i+1);
+                *verts.add(j+2)=*temp.add(3*i+2);
+            }
+        }
+    }
+}
