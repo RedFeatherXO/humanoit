@@ -9,7 +9,12 @@ const data = {
   sliders: [],
   longtasks: [],
   frames: [],
+  actions: [],
+  errors: [],
+  scaleTimeline: [],
 }
+let lastBusyAt = 0 // last frame >50ms or longtask, for settled detection
+let lastScaleKey = ''
 let lastClick = null
 
 function record(bucket, name, ms) {
@@ -37,6 +42,7 @@ export function installPerfReport() {
     new PerformanceObserver(list => {
       for (const e of list.getEntries()) {
         data.longtasks.push({ atMs: Math.round(e.startTime), durationMs: Math.round(e.duration) })
+        lastBusyAt = Math.max(lastBusyAt, e.startTime + e.duration)
         if (data.longtasks.length > 200) data.longtasks.shift()
       }
     }).observe({ entryTypes: ['longtask'] })
@@ -47,6 +53,7 @@ export function installPerfReport() {
   const tick = now => {
     const delta = now - lastFrame
     lastFrame = now
+    if (delta > 50) lastBusyAt = now
     if (delta > 0 && delta < 5000) {
       data.frames.push(Math.round(delta * 10) / 10)
       if (data.frames.length > 600) data.frames.shift()
@@ -55,13 +62,77 @@ export function installPerfReport() {
   }
   requestAnimationFrame(tick)
 
+  // Settled = 500 ms with no frame >50 ms and no longtask. This is what
+  // "feels slow" means: panel handlers return in ms, but refinement,
+  // accumulation, shader compiles and texture uploads keep the main
+  // thread/GPU busy long after.
+  function settledMs(start) {
+    return new Promise(resolve => {
+      const deadline = start + 30000
+      const check = () => {
+        const now = performance.now()
+        if (now - Math.max(start, lastBusyAt) >= 500 || now > deadline)
+          resolve(Math.round(now - start))
+        else setTimeout(check, 100)
+      }
+      setTimeout(check, 500)
+    })
+  }
+  const quality = () => window.__humanoitQuality || null
+  setInterval(() => {
+    const q = quality()
+    if (!q) return
+    const key = [q.scale, q.pressure, q.samples, q.processing].join('/')
+    if (key === lastScaleKey) return
+    lastScaleKey = key
+    data.scaleTimeline.push({
+      atMs: Math.round(performance.now()),
+      scale: q.scale ?? null, pressure: q.pressure ?? null,
+      samples: q.samples ?? null, processing: !!q.processing,
+      cpuMs: Math.round(q.cpuMs || 0), gpuMs: q.gpuMs == null ? null : Math.round(q.gpuMs),
+      width: q.width || null, height: q.height || null,
+    })
+    if (data.scaleTimeline.length > 300) data.scaleTimeline.shift()
+  }, 250)
+
+  const noteError = (kind, message) => {
+    data.errors.push({ atMs: Math.round(performance.now()), kind, message: String(message).slice(0, 300) })
+    if (data.errors.length > 50) data.errors.shift()
+  }
+  window.addEventListener('error', e => noteError('error', e.message))
+  window.addEventListener('unhandledrejection', e => noteError('rejection', e.reason?.message || e.reason))
+  const origError = console.error.bind(console)
+  console.error = (...args) => { noteError('console', args.map(a => a?.message || a).join(' ')); origError(...args) }
+  // Toasts/banners (e.g. "source array is too long") appear as DOM text.
+  new MutationObserver(muts => {
+    for (const m of muts) for (const n of m.addedNodes) {
+      const text = n.textContent?.trim()
+      if (text && text.length < 200 && /too long|error|failed|exception/i.test(text))
+        noteError('toast', text)
+    }
+  }).observe(document.body, { childList: true, subtree: true })
+
   document.addEventListener('click', event => {
     const el = event.target.closest?.('button,[role=button]')
     const label = el?.textContent?.trim()
-    if (label && PANELS.includes(label)) {
-      const start = performance.now()
-      settle(start, ms => record(data.panels, label, ms))
-    }
+    if (!label || label === 'Perf-Bericht kopieren') return
+    const start = performance.now()
+    const q0 = quality()
+    if (PANELS.includes(label)) settle(start, ms => record(data.panels, label, ms))
+    settledMs(start).then(ms => {
+      const q = quality()
+      data.actions.push({
+        label: label.slice(0, 80), atMs: Math.round(start), settledMs: ms,
+        scaleBefore: q0?.scale ?? null, scaleAfter: q?.scale ?? null,
+        pressureAfter: q?.pressure ?? null,
+        // Time from action until scale first reached >=0.9 again.
+        fullResMs: (() => {
+          const hit = data.scaleTimeline.find(t => t.atMs >= start && t.scale >= 0.9)
+          return hit ? hit.atMs - Math.round(start) : null
+        })(),
+      })
+      if (data.actions.length > 100) data.actions.shift()
+    })
   }, true)
 
   document.addEventListener('input', event => {
@@ -135,7 +206,7 @@ function gpuInfo() {
 export function buildReport() {
   return {
     type: 'humanoit-perf-report',
-    version: 1,
+    version: 2,
     timestamp: new Date().toISOString(),
     startedAt: data.startedAt,
     url: location.href,
@@ -145,6 +216,11 @@ export function buildReport() {
     gpu: gpuInfo(),
     load: data.load,
     panelsMs: Object.fromEntries(Object.entries(data.panels).map(([k, v]) => [k, { values: v, ...stats(v) }])),
+    actions: data.actions,
+    actionStats: stats(data.actions.map(a => a.settledMs)),
+    scaleTimeline: data.scaleTimeline,
+    currentQuality: window.__humanoitQuality ? { ...window.__humanoitQuality } : null,
+    errors: data.errors,
     sliders: data.sliders,
     sliderStats: stats(data.sliders.map(s => s.ms)),
     frames: stats(data.frames),
